@@ -878,4 +878,27 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
             promise.reject("NOTIF_DISMISS_ERR", t.message, t)
         }
     }
+
+    @ReactMethod
+    fun showFloatingHudCard(title: String, body: String, promise: Promise) {
+        try {
+            if (!Settings.canDrawOverlays(reactContext)) {
+                promise.resolve(false)
+                return
+            }
+            val intent = Intent(reactContext, VortexFloatingService::class.java).apply {
+                action = VortexFloatingService.ACTION_SHOW_CARD
+                putExtra("title", title)
+                putExtra("body", body)
+            }
+            if (VortexFloatingService.isRunning) {
+                reactContext.startService(intent)
+            } else {
+                ContextCompat.startForegroundService(reactContext, intent)
+            }
+            promise.resolve(true)
+        } catch (t: Throwable) {
+            promise.resolve(false)
+        }
+    }
 }
