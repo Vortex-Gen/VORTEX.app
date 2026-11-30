@@ -1,10 +1,10 @@
 import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
+import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { VortexNavigationShell } from './src/components/VortexNavigationShell';
 import { VortexPlusActionSheet } from './src/components/VortexPlusActionSheet';
 import { ingestRagMemory, seedInitialProjectKnowledge } from './src/db/vortexSqliteRag';
 import { vortexGhostAgent } from './src/engines/vortexGhostAgent';
@@ -14,9 +14,13 @@ import { vortexVoiceWakeword } from './src/engines/vortexVoiceWakeword';
 import { VortexChatScreen } from './src/screens/VortexChatScreen';
 import { VortexGhostLoopScreen } from './src/screens/VortexGhostLoopScreen';
 import { VortexImageStudioScreen } from './src/screens/VortexImageStudioScreen';
-import { VortexLocalAiAndCodeCanvasScreen } from './src/screens/VortexLocalAiAndCodeCanvasScreen';
+import {
+  VortexCodeCanvasScreen,
+  VortexLocalAiWakewordScreen,
+} from './src/screens/VortexLocalAiAndCodeCanvasScreen';
 import { VortexMacrosAndWorkflowsScreen } from './src/screens/VortexMacrosAndWorkflowsScreen';
 import { VortexOrbStudioScreen } from './src/screens/VortexOrbStudioScreen';
+import { VortexSettingsVaultScreen } from './src/screens/VortexSettingsVaultScreen';
 import { VortexStudyNotebooksScreen } from './src/screens/VortexStudyNotebooksScreen';
 import { VortexVoiceLiveScreen } from './src/screens/VortexVoiceLiveScreen';
 import { useVortexStore, VortexMessage } from './src/store/useVortexStore';
@@ -149,8 +153,9 @@ export default function App() {
       case 'voice_live':
         return <VortexVoiceLiveScreen />;
       case 'orb_studio':
-      case 'settings':
         return <VortexOrbStudioScreen />;
+      case 'settings':
+        return <VortexSettingsVaultScreen />;
       case 'image_studio':
         return <VortexImageStudioScreen />;
       case 'study_notebooks':
@@ -161,7 +166,9 @@ export default function App() {
       case 'skills_workflows':
         return <VortexMacrosAndWorkflowsScreen />;
       case 'local_ai_wakeword':
+        return <VortexLocalAiWakewordScreen />;
       case 'code_canvas':
+        return <VortexCodeCanvasScreen />;
         return <VortexLocalAiAndCodeCanvasScreen />;
       case 'chat':
       default:
@@ -182,7 +189,7 @@ export default function App() {
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider>
         <StatusBar style="light" backgroundColor={VORTEX_PALETTE.oledBlack} />
-        <VortexNavigationShell>{renderActiveScreen()}</VortexNavigationShell>
+        {renderActiveScreen()}
         <VortexPlusActionSheet />
       </SafeAreaProvider>
     </GestureHandlerRootView>
