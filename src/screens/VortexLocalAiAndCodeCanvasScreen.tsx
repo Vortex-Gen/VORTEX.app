@@ -44,7 +44,7 @@ export const VortexLocalAiWakewordScreen: React.FC = () => {
   const wakewordEnabled = useVortexStore((s) => s.wakewordEnabled);
   const wakewordPhrase = useVortexStore((s) => s.wakewordPhrase);
   const wakewordEngine = useVortexStore((s) => s.wakewordEngine);
-  const customPpnPath = useVortexStore((s) => s.customPpnPath);
+  const customPpnPath = useVortexStore((s) => s.ppnModelPath);
   const setWakewordConfig = useVortexStore((s) => s.setWakewordConfig);
 
   const accentKey = useVortexStore((s) => s.orbAccentKey);
@@ -251,7 +251,7 @@ export const VortexLocalAiWakewordScreen: React.FC = () => {
 
           <Text style={styles.miniLabel}>CONTEXT WINDOW (N_CTX)</Text>
           <View style={styles.chipRow}>
-            {[1024, 2048, 4096].map((ctx) => {
+            {[512, 1024, 2048].map((ctx) => {
               const active = localContextSize === ctx;
               return (
                 <TouchableOpacity
@@ -407,9 +407,16 @@ export const VortexLocalAiWakewordScreen: React.FC = () => {
 };
 
 export const VortexCodeCanvasScreen: React.FC = () => {
-  const codeCanvas = useVortexStore((s) => s.codeCanvas);
-  const updateCodeCanvas = useVortexStore((s) => s.updateCodeCanvas);
-
+  const canvasPayload = useVortexStore((s) => s.canvasPayload);
+  const openCodeCanvas = useVortexStore((s) => s.openCodeCanvas);
+  const codeCanvas = canvasPayload ?? {
+    title: 'Untitled Module',
+    language: 'CPP',
+    code: '#include <iostream>\nusing namespace std;\n\nint main() {\n    return 0;\n}',
+  };
+  const updateCodeCanvas = (patch: Partial<typeof codeCanvas>) => {
+    openCodeCanvas({ ...codeCanvas, ...patch });
+  };
   const accentKey = useVortexStore((s) => s.orbAccentKey);
   const fontPreset = useVortexStore((s) => s.fontPreset);
   const fontScale = useVortexStore((s) => s.fontScale);
