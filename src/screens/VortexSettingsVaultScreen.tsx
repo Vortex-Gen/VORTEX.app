@@ -20,15 +20,16 @@ import {
   VORTEX_PALETTE,
   VortexAccentKey,
   VortexFontPreset,
+  VortexFontScale,
 } from '../theme/vortexTheme';
 
 const { VortexBridge } = NativeModules;
 
 const FONT_OPTIONS: Array<{ id: VortexFontPreset; title: string; sample: string }> = [
-  { id: 'aero', title: 'Aero Futura', sample: 'VORTEX ẞ • Clean Geometric' },
-  { id: 'orbitron', title: 'Orbitron HUD', sample: 'VORTEX ẞ • Cyber Command' },
-  { id: 'good_times', title: 'Good Times', sample: 'VORTEX ẞ • Wide Sci-Fi' },
-  { id: 'tech_mono', title: 'Tech Mono', sample: 'VORTEX ẞ • Terminal Matrix' },
+  { id: 'aero', title: 'Aero Matics', sample: 'VORTEX ẞ • Cyber Geometric' },
+  { id: 'ethnocentric', title: 'Ethnocentric', sample: 'VORTEX ẞ • Vortex Core' },
+  { id: 'goodtimes', title: 'Good Times', sample: 'VORTEX ẞ • Futuristic HUD' },
+  { id: 'mono', title: 'Cyber Mono', sample: 'VORTEX ẞ • Terminal Code' },
 ];
 
 const ELEVENLABS_VOICE_PRESETS = [
@@ -39,29 +40,32 @@ const ELEVENLABS_VOICE_PRESETS = [
   { id: 'iP95p4xoKVk53GoZ742B', name: 'Chris', tag: 'Natural Conversational' },
 ];
 
-const SCALE_STEPS = [0.85, 0.95, 1.0, 1.1, 1.2];
+const SCALE_STEPS: VortexFontScale[] = ['compact', 'standard', 'large'];
 
 export const VortexSettingsVaultScreen: React.FC = () => {
-  const geminiApiKeys = useVortexStore((s) => s.geminiApiKeys);
+  const geminiApiKeys = useVortexStore((s) => s.geminiKeyPool);
   const addGeminiApiKey = useVortexStore((s) => s.addGeminiApiKey);
   const removeGeminiApiKey = useVortexStore((s) => s.removeGeminiApiKey);
-  const resetGeminiKeyCooldowns = useVortexStore((s) => s.resetGeminiKeyCooldowns);
+  const markGeminiKeyStatus = useVortexStore((s) => s.markGeminiKeyStatus);
 
-  const hasElevenLabsKey = useVortexStore((s) => s.hasElevenLabsKey);
+  const elevenLabsKeyPool = useVortexStore((s) => s.elevenLabsKeyPool);
+  const hasElevenLabsKey = elevenLabsKeyPool.length > 0;
   const elevenLabsVoiceId = useVortexStore((s) => s.elevenLabsVoiceId);
-  const autoSpeakReplies = useVortexStore((s) => s.autoSpeakReplies);
-  const setElevenLabsConfig = useVortexStore((s) => s.setElevenLabsConfig);
+  const addElevenLabsApiKey = useVortexStore((s) => s.addElevenLabsApiKey);
+  const setElevenLabsVoiceId = useVortexStore((s) => s.setElevenLabsVoiceId);
+  const wakewordEnabled = useVortexStore((s) => s.wakewordEnabled);
+  const setWakewordConfig = useVortexStore((s) => s.setWakewordConfig);
 
   const fontPreset = useVortexStore((s) => s.fontPreset);
-  const setFontPreset = useVortexStore((s) => s.setFontPreset);
   const fontScale = useVortexStore((s) => s.fontScale);
-  const setFontScale = useVortexStore((s) => s.setFontScale);
+  const setFontConfig = useVortexStore((s) => s.setFontConfig);
 
   const orbAccentKey = useVortexStore((s) => s.orbAccentKey);
   const updateOrbSettings = useVortexStore((s) => s.updateOrbSettings);
 
-  const pcBridgeConfig = useVortexStore((s) => s.pcBridgeConfig);
-  const setPcBridgeConfig = useVortexStore((s) => s.setPcBridgeConfig);
+  const pcSync = useVortexStore((s) => s.pcSync);
+  const updatePcSync = useVortexStore((s) => s.updatePcSync);
+  const savePcSyncToken = useVortexStore((s) => s.savePcSyncToken);
 
   const accent = VORTEX_ACCENTS[orbAccentKey] || VORTEX_ACCENTS.sky;
   const fonts = VORTEX_FONTS[fontPreset] || VORTEX_FONTS.aero;
@@ -71,9 +75,9 @@ export const VortexSettingsVaultScreen: React.FC = () => {
   const [elevenKeyDraft, setElevenKeyDraft] = useState('');
   const [customVoiceIdDraft, setCustomVoiceIdDraft] = useState(elevenLabsVoiceId || '');
 
-  const [pcHostDraft, setPcHostDraft] = useState(pcBridgeConfig.host || 'vortex.local');
-  const [pcPortDraft, setPcPortDraft] = useState(String(pcBridgeConfig.port || 8765));
-  const [pcTokenDraft, setPcTokenDraft] = useState(pcBridgeConfig.token || '');
+  const [pcHostDraft, setPcHostDraft] = useState(pcSync.host || 'vortex.local');
+  const [pcPortDraft, setPcPortDraft] = useState(String(pcSync.port || 8765));
+  const [pcTokenDraft, setPcTokenDraft] = useState('');
 
   const [busyPc, setBusyPc] = useState(false);
   const [testingVoice, setTestingVoice] = useState(false);
@@ -99,25 +103,22 @@ export const VortexSettingsVaultScreen: React.FC = () => {
 
   const handleSaveElevenLabsKey = async () => {
     const raw = elevenKeyDraft.trim();
-    if (raw.length < 12) {
+    if (raw.length < 16) {
       showNotice('Enter a valid ElevenLabs API key.');
       return;
     }
-    if (VortexBridge?.saveSecureVaultItem) {
-      await VortexBridge.saveSecureVaultItem('elevenlabs_api_key', raw);
+    await addElevenLabsApiKey(raw, `ElevenLabs #${elevenLabsKeyPool.length + 1}`);
+    if (customVoiceIdDraft.trim()) {
+      setElevenLabsVoiceId(customVoiceIdDraft.trim());
     }
-    await setElevenLabsConfig({
-      apiKey: raw,
-      voiceId: customVoiceIdDraft.trim() || elevenLabsVoiceId,
-    });
     setElevenKeyDraft('');
-    showNotice('ElevenLabs API key encrypted in Android Keystore.');
+    showNotice('ElevenLabs API key encrypted in Android Keystore pool.');
   };
 
   const handleSaveVoiceId = async () => {
     const cleanVoice = customVoiceIdDraft.trim();
     if (!cleanVoice) return;
-    await setElevenLabsConfig({ voiceId: cleanVoice });
+    setElevenLabsVoiceId(cleanVoice);
     showNotice(`Active voice ID set to ${cleanVoice}.`);
   };
 
@@ -135,11 +136,13 @@ export const VortexSettingsVaultScreen: React.FC = () => {
 
   const handleSavePcConfig = async () => {
     const parsedPort = parseInt(pcPortDraft.replace(/[^0-9]/g, ''), 10) || 8765;
-    await setPcBridgeConfig({
+    updatePcSync({
       host: pcHostDraft.trim() || 'vortex.local',
       port: parsedPort,
-      token: pcTokenDraft.trim(),
     });
+    if (pcTokenDraft.trim().length >= 8) {
+      await savePcSyncToken(pcTokenDraft.trim());
+    }
     showNotice('Saved vortex.local PC bridge parameters.');
   };
 
@@ -147,7 +150,7 @@ export const VortexSettingsVaultScreen: React.FC = () => {
     setBusyPc(true);
     try {
       await handleSavePcConfig();
-      const online = await vortexWebAndPcBridge.pingPcBridge();
+      const online = await vortexWebAndPcBridge.probePcCompanion();
       showNotice(
         online
           ? 'PC Bridge handshake verified: Desktop agent reachable.'
@@ -161,12 +164,8 @@ export const VortexSettingsVaultScreen: React.FC = () => {
   const handleFlushPcQueue = async () => {
     setBusyPc(true);
     try {
-      const synced = await vortexWebAndPcBridge.flushPcSyncQueue();
-      showNotice(
-        synced > 0
-          ? `Synced ${synced} queued items to PC workspace.`
-          : 'No items synced (queue empty or PC bridge dormant).'
-      );
+      const report = await vortexWebAndPcBridge.syncOutboxToPc();
+      showNotice(report.message);
     } finally {
       setBusyPc(false);
     }
