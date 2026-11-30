@@ -41,9 +41,7 @@ export const VortexStudyNotebooksScreen: React.FC = () => {
   const notebooks = useVortexStore((s) => s.notebooks);
   const activeNotebookId = useVortexStore((s) => s.activeNotebookId);
   const setActiveNotebook = useVortexStore((s) => s.setActiveNotebook);
-  const updateNotebookNotes = useVortexStore((s) => s.updateNotebookNotes);
-  const addNotebook = useVortexStore((s) => s.addNotebook);
-
+  const upsertNotebook = useVortexStore((s) => s.upsertNotebook);
   const activeSessionId = useVortexStore((s) => s.activeSessionId);
   const appendMessage = useVortexStore((s) => s.appendMessage);
   const setActiveScreen = useVortexStore((s) => s.setActiveScreen);
@@ -123,7 +121,7 @@ export const VortexStudyNotebooksScreen: React.FC = () => {
 
   const handleSaveNotesToRag = async () => {
     if (!currentNotebook) return;
-    updateNotebookNotes(currentNotebook.id, notesDraft);
+    upsertNotebook({ ...currentNotebook, notes: notesDraft, updatedAt: Date.now() });
     await ingestRagMemory({
       scope: 'cse_diploma',
       title: `${currentNotebook.subject} (${currentNotebook.code}) Revision Notes`,
@@ -140,7 +138,7 @@ export const VortexStudyNotebooksScreen: React.FC = () => {
     if (!subject) return;
 
     const id = `nb_${Date.now()}`;
-    addNotebook({
+    upsertNotebook({
       id,
       subject,
       code,
@@ -157,7 +155,7 @@ export const VortexStudyNotebooksScreen: React.FC = () => {
 
   const handleLaunchExamSynthesis = (promptBuilder: (subject: string, code: string, notes: string) => string) => {
     if (!currentNotebook || !activeSessionId) return;
-    updateNotebookNotes(currentNotebook.id, notesDraft);
+    upsertNotebook({ ...currentNotebook, notes: notesDraft, updatedAt: Date.now() });
     setActiveNotebook(currentNotebook.id);
     setPromptMode('study');
 
@@ -364,7 +362,7 @@ Ask ONE sharp, high-yield viva question followed immediately by a clear, spoken-
 
                 <TouchableOpacity
                   onPress={() => {
-                    updateNotebookNotes(currentNotebook.id, notesDraft);
+                    upsertNotebook({ ...currentNotebook, notes: notesDraft, updatedAt: Date.now() });
                     setActiveNotebook(currentNotebook.id);
                     setPromptMode('study');
                     setActiveScreen('chat');
