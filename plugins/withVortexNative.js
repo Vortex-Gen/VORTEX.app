@@ -94,7 +94,7 @@ const withVortexManifest = (config) => {
       $: {
         'android:name': 'com.vortex.app.VortexFloatingService',
         'android:exported': 'false',
-        'android:foregroundServiceType': 'specialUse|microphone',
+        'android:foregroundServiceType': 'specialUse',
       },
       property: [
         {
