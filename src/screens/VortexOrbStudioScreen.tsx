@@ -454,6 +454,26 @@ export const VortexOrbStudioScreen: React.FC = () => {
           })}
         </View>
 
+        <Text style={styles.sectionLabel}>OEM BACKGROUND & RESTRICTED SETTINGS</Text>
+        <View style={styles.opacityControlRow}>
+          <TouchableOpacity
+            onPress={() => void handleOpenPermission('miui_autostart')}
+            style={[styles.launchOrbBtn, { flex: 1, alignItems: 'center', borderColor: accent.border, backgroundColor: accent.soft }]}
+          >
+            <Text style={[styles.launchOrbBtnText, { color: accent.primary }]}>
+              MIUI / OEM AUTOSTART
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => void handleOpenPermission('app_info')}
+            style={[styles.launchOrbBtn, { flex: 1, alignItems: 'center', borderColor: VORTEX_PALETTE.borderStrong, backgroundColor: VORTEX_PALETTE.surfaceCard }]}
+          >
+            <Text style={[styles.launchOrbBtnText, { color: VORTEX_PALETTE.textPrimary }]}>
+              APP INFO (RESTRICTED)
+            </Text>
+          </TouchableOpacity>
+        </View>
+
         <Text style={styles.sectionLabel}>AUTONOMOUS APP-LOCK PIN VAULT</Text>
         <View style={styles.card}>
           <TouchableOpacity
