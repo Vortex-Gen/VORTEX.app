@@ -551,6 +551,33 @@ export async function getPendingPcSyncCount(): Promise<number> {
   }
 }
 
+export async function listRecentRagMemories(
+  scope?: RagProjectScope,
+  limit = 20
+): Promise<RagMemoryRecord[]> {
+  const rows = await listRagMemoriesByScope(scope);
+  return rows.slice(0, Math.max(1, limit));
+}
+
+export async function getRagStats(): Promise<{
+  totalMemories: number;
+  pendingPcSync: number;
+}> {
+  const pendingPcSync = await getPendingPcSyncCount();
+  const db = await getDatabase();
+  if (!db) {
+    return { totalMemories: fallbackMemories.length, pendingPcSync };
+  }
+  try {
+    const row = await db.getFirstAsync<{ cnt: number }>(
+      'SELECT COUNT(*) as cnt FROM vortex_rag_memories'
+    );
+    return { totalMemories: row?.cnt ?? 0, pendingPcSync };
+  } catch (_err) {
+    return { totalMemories: 0, pendingPcSync };
+  }
+}
+
 export async function seedInitialProjectKnowledge(): Promise<void> {
   await ingestRagMemory({
     scope: 'vortex',
