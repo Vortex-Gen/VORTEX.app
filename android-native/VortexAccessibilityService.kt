@@ -443,6 +443,8 @@ class VortexAccessibilityService : AccessibilityService() {
                                         scaled.recycle()
                                         base64Img = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
                                     }
+                                } else {
+                                    hwBuffer.close()
                                 }
                             } catch (_: Throwable) {
                             }
