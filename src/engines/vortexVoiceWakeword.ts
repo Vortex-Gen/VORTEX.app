@@ -17,6 +17,7 @@ export type VortexVoicePhase =
 export interface VoiceTelemetrySnapshot {
   phase: VortexVoicePhase;
   liveTranscript: string;
+  lastResponseText: string;
   activeEngine: 'offline_vad_kws' | 'picovoice_ppn';
   lastProvider: string;
 }
@@ -71,6 +72,7 @@ function splitSpeechSentences(text: string): string[] {
 class VortexVoiceWakewordEngine {
   private phase: VortexVoicePhase = 'idle';
   private liveTranscript = '';
+  private lastResponseText = '';
   private lastProvider = 'Standby';
   private subscribers: Set<VoiceStateSubscriber> = new Set();
   private commandHandler: VoiceCommandHandler | null = null;
@@ -105,6 +107,7 @@ class VortexVoiceWakewordEngine {
     return {
       phase: this.phase,
       liveTranscript: this.liveTranscript,
+      lastResponseText: this.lastResponseText,
       activeEngine: store.wakewordEngine,
       lastProvider: this.lastProvider,
     };
@@ -357,8 +360,9 @@ class VortexVoiceWakewordEngine {
     await this.haltCurrentAudio();
     await this.applyZeroBeepDucking(false);
     this.speakingStartedAt = Date.now();
-    this.publish('speaking', sentences.join(' '));
-
+    this.lastResponseText = rawResponse;
+    this.publish('speaking', this.liveTranscript);
+    
     for (const sentence of sentences) {
       if (this.stopRequested || this.phase !== 'speaking') {
         break;
