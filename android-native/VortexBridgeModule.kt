@@ -30,8 +30,11 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.facebook.react.bridge.*
 import com.facebook.react.modules.core.DeviceEventManagerModule
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.Calendar
 
 class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
@@ -145,6 +148,38 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun validateAndStageAsset(rawPath: String, assetType: String, promise: Promise) {
         try {
+            if (rawPath.trim().startsWith("content://")) {
+                val uri = Uri.parse(rawPath.trim())
+                val privateDir = File(reactContext.filesDir, "vortex_staged")
+                if (!privateDir.exists()) privateDir.mkdirs()
+                val ext = if (assetType == "gguf") "gguf" else if (assetType == "ppn") "ppn" else "bin"
+                val destFile = File(privateDir, "staged_${System.currentTimeMillis()}.$ext")
+                reactContext.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(destFile).use { output -> input.copyTo(output) }
+                } ?: run {
+                    promise.reject("URI_OPEN_ERR", "Unable to open content URI stream")
+                    return
+                }
+                if (assetType == "gguf") {
+                    val header = ByteArray(4)
+                    FileInputStream(destFile).use { it.read(header) }
+                    val isGguf = header[0] == 0x47.toByte() && header[1] == 0x47.toByte() &&
+                        header[2] == 0x55.toByte() && header[3] == 0x46.toByte()
+                    if (!isGguf) {
+                        destFile.delete()
+                        promise.reject("INVALID_GGUF_MAGIC", "File is not a valid GGUF binary")
+                        return
+                    }
+                }
+                val result = Arguments.createMap().apply {
+                    putString("stagedPath", destFile.canonicalPath)
+                    putDouble("sizeMb", destFile.length() / (1024.0 * 1024.0))
+                    putBoolean("verified", true)
+                }
+                promise.resolve(result)
+                return
+            }
+
             val cleaned = rawPath.removePrefix("file://").trim()
             val sourceFile = File(cleaned)
             if (!sourceFile.exists() || !sourceFile.isFile) {
@@ -328,6 +363,22 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
+    private fun saveOrbRegistryConfig(enabled: Boolean, opacity: Float, glowHex: String, stealth: Boolean) {
+        reactContext.getSharedPreferences(VortexBootReceiver.PREFS_ALARM_REGISTRY, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(VortexBootReceiver.KEY_ORB_AUTOSTART, enabled)
+            .putFloat(VortexBootReceiver.KEY_ORB_OPACITY, opacity)
+            .putString(VortexBootReceiver.KEY_ORB_GLOW, glowHex)
+            .putBoolean(VortexBootReceiver.KEY_ORB_STEALTH, stealth)
+            .apply()
+    }
+
+    @ReactMethod
+    fun setAutoUnlockEnabled(enabled: Boolean, promise: Promise) {
+        VortexAccessibilityService.autoUnlockEnabled = enabled
+        promise.resolve(true)
+    }
+
     @ReactMethod
     fun startFloatingOrb(opacity: Double, glowHex: String, stealth: Boolean, promise: Promise) {
         try {
@@ -335,9 +386,11 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
                 promise.reject("NO_OVERLAY_PERM", "Overlay permission not granted")
                 return
             }
+            val op = opacity.coerceIn(0.15, 1.0).toFloat()
+            saveOrbRegistryConfig(true, op, glowHex, stealth)
             val intent = Intent(reactContext, VortexFloatingService::class.java).apply {
                 action = VortexFloatingService.ACTION_START
-                putExtra("opacity", opacity.coerceIn(0.15, 1.0).toFloat())
+                putExtra("opacity", op)
                 putExtra("glowHex", glowHex)
                 putExtra("stealth", stealth)
             }
@@ -351,9 +404,11 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun updateFloatingOrb(opacity: Double, glowHex: String, stealth: Boolean, promise: Promise) {
         try {
+            val op = opacity.coerceIn(0.15, 1.0).toFloat()
+            saveOrbRegistryConfig(true, op, glowHex, stealth)
             val intent = Intent(reactContext, VortexFloatingService::class.java).apply {
                 action = VortexFloatingService.ACTION_UPDATE_CONFIG
-                putExtra("opacity", opacity.coerceIn(0.15, 1.0).toFloat())
+                putExtra("opacity", op)
                 putExtra("glowHex", glowHex)
                 putExtra("stealth", stealth)
             }
@@ -367,6 +422,10 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun stopFloatingOrb(promise: Promise) {
         try {
+            reactContext.getSharedPreferences(VortexBootReceiver.PREFS_ALARM_REGISTRY, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(VortexBootReceiver.KEY_ORB_AUTOSTART, false)
+                .apply()
             val intent = Intent(reactContext, VortexFloatingService::class.java).apply {
                 action = VortexFloatingService.ACTION_STOP
             }
@@ -645,6 +704,23 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
                 alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pending)
             }
 
+            val prefs = reactContext.getSharedPreferences(VortexBootReceiver.PREFS_ALARM_REGISTRY, Context.MODE_PRIVATE)
+            val arr = try { JSONArray(prefs.getString(VortexBootReceiver.KEY_ALARMS_JSON, "[]")) } catch (_: Throwable) { JSONArray() }
+            val nextArr = JSONArray()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                if (obj.optString("id") != macroId) nextArr.put(obj)
+            }
+            nextArr.put(JSONObject().apply {
+                put("id", macroId)
+                put("hour", hour.coerceIn(0, 23))
+                put("minute", minute.coerceIn(0, 59))
+                put("daysMask", daysMask)
+                put("actionPayload", actionPayload)
+                put("enabled", true)
+            })
+            prefs.edit().putString(VortexBootReceiver.KEY_ALARMS_JSON, nextArr.toString()).apply()
+
             promise.resolve(cal.timeInMillis.toDouble())
         } catch (t: Throwable) {
             promise.reject("ALARM_SCHED_ERR", t.message, t)
@@ -664,6 +740,16 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
             )
             alarmManager.cancel(pending)
             pending.cancel()
+
+            val prefs = reactContext.getSharedPreferences(VortexBootReceiver.PREFS_ALARM_REGISTRY, Context.MODE_PRIVATE)
+            val arr = try { JSONArray(prefs.getString(VortexBootReceiver.KEY_ALARMS_JSON, "[]")) } catch (_: Throwable) { JSONArray() }
+            val nextArr = JSONArray()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                if (obj.optString("id") != macroId) nextArr.put(obj)
+            }
+            prefs.edit().putString(VortexBootReceiver.KEY_ALARMS_JSON, nextArr.toString()).apply()
+
             promise.resolve(true)
         } catch (t: Throwable) {
             promise.reject("ALARM_CANCEL_ERR", t.message, t)
