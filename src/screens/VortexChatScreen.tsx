@@ -15,7 +15,6 @@ import {
 } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { VortexNavigationShell } from '../components/VortexNavigationShell';
-import { VortexPlusActionSheet } from '../components/VortexPlusActionSheet';
 import { VortexRichBlocks } from '../components/VortexRichBlocks';
 import { ingestRagMemory } from '../db/vortexSqliteRag';
 import { vortexGhostAgent } from '../engines/vortexGhostAgent';
@@ -722,8 +721,6 @@ export const VortexChatScreen: React.FC = () => {
           </View>
         </View>
       </KeyboardAvoidingView>
-
-      <VortexPlusActionSheet />
     </VortexNavigationShell>
   );
 };
