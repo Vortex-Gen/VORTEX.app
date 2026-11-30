@@ -12,6 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { vortexWebAndPcBridge } from '../engines/vortexWebAndPcBridge';
 import {
@@ -144,9 +145,10 @@ export const VortexNavigationShell: React.FC<VortexNavigationShellProps> = ({
   const ghostLoop = useVortexStore((s) => s.ghostLoop);
   const refreshNativeDiagnostics = useVortexStore((s) => s.refreshNativeDiagnostics);
 
+  const insets = useSafeAreaInsets();
   const accent = VORTEX_ACCENTS[accentKey] || VORTEX_ACCENTS.sky;
   const fonts = VORTEX_FONTS[fontPreset] || VORTEX_FONTS.aero;
-
+  
   const slideAnim = useRef(new Animated.Value(-DRAWER_WIDTH)).current;
   const backdropAnim = useRef(new Animated.Value(0)).current;
   const [modalVisible, setModalVisible] = useState(false);
@@ -262,7 +264,15 @@ export const VortexNavigationShell: React.FC<VortexNavigationShellProps> = ({
 
   return (
     <View style={styles.root}>
-      <View style={styles.topBar}>
+      <View
+        style={[
+          styles.topBar,
+          {
+            paddingTop: insets.top,
+            height: VORTEX_LAYOUT.headerHeight + insets.top,
+          },
+        ]}
+      >
         <View style={styles.topLeft}>
           <TouchableOpacity
             onPress={() => setDrawerOpen(true)}
@@ -395,6 +405,7 @@ export const VortexNavigationShell: React.FC<VortexNavigationShellProps> = ({
               styles.drawerPanel,
               {
                 width: DRAWER_WIDTH,
+                paddingTop: Math.max(42, insets.top + 10),
                 borderRightColor: accent.border,
                 transform: [{ translateX: slideAnim }],
               },
