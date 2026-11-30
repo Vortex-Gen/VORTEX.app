@@ -41,6 +41,7 @@ const withVortexManifest = (config) => {
       existingReplace.push('android:appComponentFactory');
     }
     app.$['tools:replace'] = existingReplace.join(',');
+    app.$['android:appComponentFactory'] = 'androidx.core.app.CoreComponentFactory';
 
     app.$['android:requestLegacyExternalStorage'] = 'true';
     app.$['android:usesCleartextTraffic'] = 'true';
