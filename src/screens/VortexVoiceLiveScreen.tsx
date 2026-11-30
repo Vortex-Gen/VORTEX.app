@@ -300,7 +300,10 @@ export const VortexVoiceLiveScreen: React.FC = () => {
 
         <View style={styles.primaryControlsRow}>
           <TouchableOpacity
-            onPress={() => void vortexVoiceWakeword.startContinuousWakeword()}
+            onPress={() => {
+              setWakewordConfig({ enabled: true });
+              void vortexVoiceWakeword.startContinuousWakeword();
+            }}
             style={[styles.controlBtn, { backgroundColor: accent.soft, borderColor: accent.border }]}
           >
             <Text style={[styles.controlBtnText, { color: accent.primary }]}>
@@ -309,7 +312,10 @@ export const VortexVoiceLiveScreen: React.FC = () => {
           </TouchableOpacity>
 
           <TouchableOpacity
-            onPress={() => void vortexVoiceWakeword.shutdown()}
+            onPress={() => {
+              setWakewordConfig({ enabled: false });
+              void vortexVoiceWakeword.shutdown();
+            }}
             style={[
               styles.controlBtn,
               {
