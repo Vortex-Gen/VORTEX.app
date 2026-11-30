@@ -64,6 +64,9 @@ export type VortexIconName =
   | 'settings'
   | 'battery'
   | 'torch'
+  | 'code'
+  | 'download'
+  | 'external_link'
   | 'send';
 
 export interface VortexIconProps {
@@ -657,6 +660,33 @@ export const VortexIcon: React.FC<VortexIconProps> = ({
         <Svg width={safeSize} height={safeSize} viewBox="0 0 24 24" fill="none">
           <Path d="M8 4H16L14.5 9V19C14.5 19.55 14.05 20 13.5 20H10.5C9.95 20 9.5 19.55 9.5 19V9L8 4Z" stroke={color} strokeWidth={sw} strokeLinejoin="round" />
           <Circle cx="12" cy="13" r="1.2" fill={color} />
+        </Svg>
+      );
+
+    case 'code':
+      return (
+        <Svg width={safeSize} height={safeSize} viewBox="0 0 24 24" fill="none">
+          <Path d="M8 8L4 12L8 16" stroke={color} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" />
+          <Path d="M16 8L20 12L16 16" stroke={color} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" />
+          <Line x1="13.5" y1="6" x2="10.5" y2="18" stroke={color} strokeWidth={sw} strokeLinecap="round" />
+        </Svg>
+      );
+
+    case 'download':
+      return (
+        <Svg width={safeSize} height={safeSize} viewBox="0 0 24 24" fill="none">
+          <Line x1="12" y1="4" x2="12" y2="15" stroke={color} strokeWidth={sw} strokeLinecap="round" />
+          <Path d="M7.5 11L12 15.5L16.5 11" stroke={color} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" />
+          <Path d="M5 18.5H19" stroke={color} strokeWidth={sw} strokeLinecap="round" />
+        </Svg>
+      );
+
+    case 'external_link':
+      return (
+        <Svg width={safeSize} height={safeSize} viewBox="0 0 24 24" fill="none">
+          <Path d="M14 5H19V10" stroke={color} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" />
+          <Line x1="19" y1="5" x2="11" y2="13" stroke={color} strokeWidth={sw} strokeLinecap="round" />
+          <Path d="M18 14V18C18 19.1 17.1 20 16 20H6C4.9 20 4 19.1 4 18V8C4 6.9 4.9 6 6 6H10" stroke={color} strokeWidth={sw} strokeLinecap="round" />
         </Svg>
       );
 
