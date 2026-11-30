@@ -280,13 +280,13 @@ export const VortexSettingsVaultScreen: React.FC = () => {
 
         <Text style={styles.sectionLabel}>ELEVENLABS MULTILINGUAL V2 VOICE ENGINE</Text>
         <View style={[styles.card, { borderColor: accent.border }]}>
-          <TouchableOpacity
-            onPress={() => void setElevenLabsConfig({ autoSpeak: !autoSpeakReplies })}
+                    <TouchableOpacity
+            onPress={() => void setWakewordConfig({ enabled: !wakewordEnabled })}
             style={styles.toggleRow}
           >
             <View style={styles.toggleInfo}>
               <Text style={[styles.cardTitle, { fontFamily: fonts.bold }]}>
-                Auto-Speak Assistant Replies
+                Hands-Free Voice Reply & Wakeword
               </Text>
               <Text style={styles.cardSub}>
                 {hasElevenLabsKey
@@ -298,7 +298,7 @@ export const VortexSettingsVaultScreen: React.FC = () => {
               style={[
                 styles.stateBadge,
                 {
-                  backgroundColor: autoSpeakReplies
+                  backgroundColor: wakewordEnabled
                     ? accent.soft
                     : VORTEX_PALETTE.surfacePill,
                 },
@@ -306,12 +306,12 @@ export const VortexSettingsVaultScreen: React.FC = () => {
             >
               <Text
                 style={{
-                  color: autoSpeakReplies ? accent.primary : VORTEX_PALETTE.textMuted,
+                  color: wakewordEnabled ? accent.primary : VORTEX_PALETTE.textMuted,
                   fontSize: 10,
                   fontWeight: '800',
                 }}
               >
-                {autoSpeakReplies ? 'ON' : 'OFF'}
+                {wakewordEnabled ? 'ON' : 'OFF'}
               </Text>
             </View>
           </TouchableOpacity>
@@ -352,7 +352,7 @@ export const VortexSettingsVaultScreen: React.FC = () => {
                   key={vp.id}
                   onPress={() => {
                     setCustomVoiceIdDraft(vp.id);
-                    void setElevenLabsConfig({ voiceId: vp.id });
+                    setElevenLabsVoiceId(vp.id);
                     showNotice(`Selected voice: ${vp.name}`);
                   }}
                   style={[
@@ -410,7 +410,7 @@ export const VortexSettingsVaultScreen: React.FC = () => {
               return (
                 <TouchableOpacity
                   key={f.id}
-                  onPress={() => setFontPreset(f.id)}
+                  onPress={() => setFontConfig(f.id, fontScale)}
                   style={[
                     styles.fontTile,
                     active && { backgroundColor: accent.soft, borderColor: accent.primary },
@@ -442,7 +442,7 @@ export const VortexSettingsVaultScreen: React.FC = () => {
               return (
                 <TouchableOpacity
                   key={sc}
-                  onPress={() => setFontScale(sc)}
+                  onPress={() => setFontConfig(fontPreset, sc)}
                   style={[
                     styles.scaleChip,
                     active && { backgroundColor: accent.soft, borderColor: accent.primary },
