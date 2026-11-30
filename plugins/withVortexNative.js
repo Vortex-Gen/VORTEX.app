@@ -301,6 +301,23 @@ const withVortexFiles = (config) => {
         }
       }
 
+      const voiceGradlePath = path.join(
+        root,
+        'node_modules',
+        '@react-native-voice',
+        'voice',
+        'android',
+        'build.gradle'
+      );
+      if (fs.existsSync(voiceGradlePath)) {
+        let vg = fs.readFileSync(voiceGradlePath, 'utf8');
+        if (!vg.includes('namespace')) {
+          vg = vg.replace(/android\s*\{/, 'android {\n    namespace "com.wenkesj.voice"');
+        }
+        vg = vg.replace(/jcenter\(\)/g, 'mavenCentral()');
+        fs.writeFileSync(voiceGradlePath, vg);
+      }
+
       return cfg;
     },
   ]);
