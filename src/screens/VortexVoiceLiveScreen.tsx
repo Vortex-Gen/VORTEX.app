@@ -10,7 +10,6 @@ import {
 } from 'react-native';
 import { VortexNavigationShell } from '../components/VortexNavigationShell';
 import { vortexGhostAgent } from '../engines/vortexGhostAgent';
-import { vortexLlmRouter } from '../engines/vortexLlmRouter';
 import {
   VoiceTelemetrySnapshot,
   vortexVoiceWakeword,
@@ -68,69 +67,12 @@ export const VortexVoiceLiveScreen: React.FC = () => {
   useEffect(() => {
     const unsub = vortexVoiceWakeword.subscribe((snap) => {
       setTelemetry(snap);
+      if (snap.lastResponseText) {
+        setLastAssistantReply(snap.lastResponseText);
+      }
     });
     return unsub;
   }, []);
-
-  useEffect(() => {
-    vortexVoiceWakeword.setCommandHandler(async (spokenCommand: string) => {
-      const clean = spokenCommand.trim();
-      if (!clean) return;
-
-      if (activeSessionId) {
-        appendMessage(activeSessionId, {
-          id: `v_usr_${Date.now()}`,
-          role: 'user',
-          content: clean,
-          timestamp: Date.now(),
-          mode: 'auto',
-        });
-      }
-
-      try {
-        const agentRes = await vortexGhostAgent.executeCommand(clean);
-        if (agentRes.handled) {
-          setLastAssistantReply(agentRes.replyText);
-          if (activeSessionId) {
-            appendMessage(activeSessionId, {
-              id: `v_ast_${Date.now() + 1}`,
-              role: 'assistant',
-              content: agentRes.replyText,
-              timestamp: Date.now(),
-              mode: 'ghost',
-              providerTag: 'Voice Autonomous OS',
-            });
-          }
-          await vortexVoiceWakeword.speakResponse(agentRes.spokenText || agentRes.replyText);
-          return;
-        }
-
-        const llmRes = await vortexLlmRouter.generate({
-          prompt: `${clean}\n\n(Respond in concise natural spoken sentences suitable for voice output.)`,
-          mode: 'auto',
-          useRag: true,
-        });
-
-        setLastAssistantReply(llmRes.text);
-        if (activeSessionId) {
-          appendMessage(activeSessionId, {
-            id: `v_ast_${Date.now() + 1}`,
-            role: 'assistant',
-            content: llmRes.text,
-            timestamp: Date.now(),
-            mode: llmRes.resolvedMode,
-            providerTag: `${llmRes.providerTag} • Voice`,
-            latencyMs: llmRes.latencyMs,
-          });
-        }
-        await vortexVoiceWakeword.speakResponse(llmRes.text);
-      } catch (err: any) {
-        const errMsg = err?.message || 'Voice command failed.';
-        setLastAssistantReply(errMsg);
-        await vortexVoiceWakeword.speakResponse(errMsg);
-      }
-    });
-  }, [activeSessionId, appendMessage]);
 
   useEffect(() => {
     const isActive = telemetry.phase !== 'idle';
