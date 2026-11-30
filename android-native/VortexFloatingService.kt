@@ -44,6 +44,7 @@ class VortexFloatingService : Service() {
         const val ACTION_STOP = "com.vortex.app.ORB_STOP"
         const val ACTION_UPDATE_CONFIG = "com.vortex.app.ORB_UPDATE"
         const val ACTION_TOGGLE = "com.vortex.app.ORB_TOGGLE"
+        const val ACTION_SHOW_CARD = "com.vortex.app.ORB_SHOW_CARD"
         private const val CHANNEL_ID = "vortex_orb_channel"
         private const val NOTIF_ID = 5051
     }
@@ -51,8 +52,10 @@ class VortexFloatingService : Service() {
     private lateinit var windowManager: WindowManager
     private var orbView: VortexOrbCanvasView? = null
     private var hudView: LinearLayout? = null
+    private var outputCardView: LinearLayout? = null
     private var orbParams: WindowManager.LayoutParams? = null
     private var hudParams: WindowManager.LayoutParams? = null
+    private val hideCardRunnable = Runnable { hideOutputCard() }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var idleOpacity: Float = 0.40f
@@ -98,23 +101,15 @@ class VortexFloatingService : Service() {
                 scheduleIdleDim()
                 return START_STICKY
             }
+            ACTION_SHOW_CARD -> {
+                val cardTitle = intent.getStringExtra("title") ?: "VORTEX ẞ"
+                val cardBody = intent.getStringExtra("body") ?: ""
+                if (cardBody.isNotBlank()) {
+                    showOutputCard(cardTitle, cardBody)
+                }
+                return START_STICKY
+            }
         }
-
-        if (intent != null) {
-            idleOpacity = intent.getFloatExtra("opacity", 0.40f).coerceIn(0.15f, 1.0f)
-            stealthMode = intent.getBooleanExtra("stealth", false)
-            parseHexSafe(intent.getStringExtra("glowHex"))?.let { glowColor = it }
-        }
-
-        if (orbView == null) {
-            mountOrbOverlay()
-        } else {
-            orbView?.updateTheme(glowColor, stealthMode)
-            scheduleIdleDim()
-        }
-
-        return START_STICKY
-    }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
@@ -135,6 +130,7 @@ class VortexFloatingService : Service() {
         isRunning = false
         mainHandler.removeCallbacksAndMessages(null)
         hideHudCapsule()
+        hideOutputCard()
         orbView?.let { v ->
             try {
                 windowManager.removeView(v)
@@ -463,6 +459,87 @@ class VortexFloatingService : Service() {
         hudView = null
         hudParams = null
         isHudVisible = false
+    }
+
+    private fun showOutputCard(title: String, body: String) {
+        hideOutputCard()
+        hideHudCapsule()
+        val (screenW, _) = getScreenSize()
+        val cardWidth = (screenW * 0.82f).toInt().coerceAtMost(dpToPx(340))
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpToPx(14), dpToPx(12), dpToPx(14), dpToPx(12))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F20A0E17"))
+                cornerRadius = dpToPx(16).toFloat()
+                setStroke(dpToPx(1), glowColor)
+            }
+        }
+
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val titleView = TextView(this).apply {
+            text = title
+            setTextColor(glowColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(dpToPx(8), 0, 0, 0)
+            setOnClickListener { hideOutputCard() }
+        }
+
+        val bodyView = TextView(this).apply {
+            text = body
+            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            maxLines = 9
+            setPadding(0, dpToPx(6), 0, 0)
+        }
+
+        headerRow.addView(titleView)
+        headerRow.addView(closeBtn)
+        card.addView(headerRow)
+        card.addView(bodyView)
+
+        val cParams = WindowManager.LayoutParams(
+            cardWidth,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayLayoutType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dpToPx(72)
+        }
+
+        outputCardView = card
+        try {
+            windowManager.addView(card, cParams)
+            mainHandler.postDelayed(hideCardRunnable, 8500L)
+        } catch (_: Throwable) {
+            outputCardView = null
+        }
+    }
+
+    private fun hideOutputCard() {
+        mainHandler.removeCallbacks(hideCardRunnable)
+        outputCardView?.let { v ->
+            try {
+                windowManager.removeView(v)
+            } catch (_: Throwable) {
+            }
+        }
+        outputCardView = null
     }
 
     private fun emitOrbAction(action: String) {
