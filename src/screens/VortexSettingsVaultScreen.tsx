@@ -438,7 +438,7 @@ export const VortexSettingsVaultScreen: React.FC = () => {
           <Text style={styles.miniLabel}>GLOBAL TEXT SCALE</Text>
           <View style={styles.scaleRow}>
             {SCALE_STEPS.map((sc) => {
-              const active = Math.abs(fontScale - sc) < 0.02;
+              const active = fontScale === sc;
               return (
                 <TouchableOpacity
                   key={sc}
@@ -455,7 +455,7 @@ export const VortexSettingsVaultScreen: React.FC = () => {
                       fontWeight: '800',
                     }}
                   >
-                    {Math.round(sc * 100)}%
+                    {sc.toUpperCase()}
                   </Text>
                 </TouchableOpacity>
               );
@@ -495,7 +495,8 @@ export const VortexSettingsVaultScreen: React.FC = () => {
         <Text style={styles.sectionLabel}>DORMANT PC SYNC BRIDGE (VORTEX.LOCAL)</Text>
         <View style={styles.card}>
           <TouchableOpacity
-            onPress={() => void setPcBridgeConfig({ enabled: !pcBridgeConfig.enabled })}
+          <TouchableOpacity
+            onPress={() => void handleTestPcHandshake()}
             style={styles.toggleRow}
           >
             <View style={styles.toggleInfo}>
@@ -503,31 +504,33 @@ export const VortexSettingsVaultScreen: React.FC = () => {
                 Desktop Companion Sync Engine
               </Text>
               <Text style={styles.cardSub}>
-                {pcBridgeConfig.enabled
-                  ? 'Active — Syncs RAG deltas & queued code files over LAN'
-                  : 'Dormant — Queues deltas locally in SQLite until PC hardware is paired'}
+                {pcSync.status === 'connected'
+                  ? `Connected — ${pcSync.pendingQueueCount} pending deltas`
+                  : `Standby Offline — ${pcSync.pendingQueueCount} deltas queued in SQLite`}
               </Text>
             </View>
             <View
               style={[
                 styles.stateBadge,
                 {
-                  backgroundColor: pcBridgeConfig.enabled
-                    ? VORTEX_PALETTE.successSoft
-                    : VORTEX_PALETTE.surfacePill,
+                  backgroundColor:
+                    pcSync.status === 'connected'
+                      ? VORTEX_PALETTE.successSoft
+                      : VORTEX_PALETTE.surfacePill,
                 },
               ]}
             >
               <Text
                 style={{
-                  color: pcBridgeConfig.enabled
-                    ? VORTEX_PALETTE.success
-                    : VORTEX_PALETTE.textMuted,
+                  color:
+                    pcSync.status === 'connected'
+                      ? VORTEX_PALETTE.success
+                      : VORTEX_PALETTE.textMuted,
                   fontSize: 10,
                   fontWeight: '800',
                 }}
               >
-                {pcBridgeConfig.enabled ? 'ACTIVE' : 'DORMANT'}
+                {pcSync.status === 'connected' ? 'ACTIVE' : 'DORMANT'}
               </Text>
             </View>
           </TouchableOpacity>
