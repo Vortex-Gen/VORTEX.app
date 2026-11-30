@@ -170,7 +170,7 @@ const withVortexManifest = (config) => {
       $: {
         'android:name': 'com.vortex.app.VortexVoiceSessionService',
         'android:permission': 'android.permission.BIND_VOICE_INTERACTION',
-        'android:exported': 'false',
+        'android:exported': 'true',
       },
     });
 
