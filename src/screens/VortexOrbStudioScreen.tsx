@@ -112,8 +112,8 @@ export const VortexOrbStudioScreen: React.FC = () => {
 
   const handleOpenPermission = async (intentKey: string) => {
     try {
-      if (VortexBridge?.openPermissionSettings) {
-        await VortexBridge.openPermissionSettings(intentKey);
+      if (VortexBridge?.openSystemSettingsScreen) {
+        await VortexBridge.openSystemSettingsScreen(intentKey);
         return;
       }
       await Linking.openSettings();
@@ -457,7 +457,11 @@ export const VortexOrbStudioScreen: React.FC = () => {
         <Text style={styles.sectionLabel}>AUTONOMOUS APP-LOCK PIN VAULT</Text>
         <View style={styles.card}>
           <TouchableOpacity
-            onPress={() => setAutoUnlockAppLock(!autoUnlockAppLock)}
+            onPress={() => {
+              const next = !autoUnlockAppLock;
+              setAutoUnlockAppLock(next);
+              void VortexBridge?.setAutoUnlockEnabled?.(next);
+            }}
             style={styles.toggleRow}
           >
             <View style={styles.toggleInfo}>
