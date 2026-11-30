@@ -2,7 +2,7 @@ import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, PermissionsAndroid, Platform, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { VortexPlusActionSheet } from './src/components/VortexPlusActionSheet';
@@ -125,7 +125,22 @@ export default function App() {
         }
       });
 
-      if (useVortexStore.getState().wakewordEnabled) {
+      let micGranted = true;
+      if (Platform.OS === 'android') {
+        const permsToAsk: string[] = [
+          PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+          PermissionsAndroid.PERMISSIONS.CAMERA,
+          PermissionsAndroid.PERMISSIONS.CALL_PHONE,
+          PermissionsAndroid.PERMISSIONS.SEND_SMS,
+        ];
+        if (Platform.Version >= 33) {
+          permsToAsk.push('android.permission.POST_NOTIFICATIONS');
+        }
+        const grants = await PermissionsAndroid.requestMultiple(permsToAsk as any);
+        micGranted = grants[PermissionsAndroid.PERMISSIONS.RECORD_AUDIO] === PermissionsAndroid.RESULTS.GRANTED;
+      }
+
+      if (micGranted && useVortexStore.getState().wakewordEnabled) {
         await vortexVoiceWakeword.startContinuousWakeword();
       }
     };
@@ -141,11 +156,20 @@ export default function App() {
 
   useEffect(() => {
     if (!hydrated) return;
-    if (wakewordEnabled) {
-      void vortexVoiceWakeword.startContinuousWakeword();
-    } else {
-      void vortexVoiceWakeword.shutdown();
-    }
+    const syncWakeword = async () => {
+      if (wakewordEnabled) {
+        if (Platform.OS === 'android') {
+          const hasMic = await PermissionsAndroid.check(
+            PermissionsAndroid.PERMISSIONS.RECORD_AUDIO
+          );
+          if (!hasMic) return;
+        }
+        await vortexVoiceWakeword.startContinuousWakeword();
+      } else {
+        await vortexVoiceWakeword.shutdown();
+      }
+    };
+    void syncWakeword();
   }, [hydrated, wakewordEnabled]);
 
   const renderActiveScreen = () => {
