@@ -428,10 +428,10 @@ class VortexAccessibilityService : AccessibilityService() {
                                 val hwBuffer = screenshot.hardwareBuffer
                                 val colorSpace = screenshot.colorSpace
                                 val rawBmp = Bitmap.wrapHardwareBuffer(hwBuffer, colorSpace)
-                                hwBuffer.close()
                                 if (rawBmp != null) {
                                     val softBmp = rawBmp.copy(Bitmap.Config.ARGB_8888, false)
                                     rawBmp.recycle()
+                                    hwBuffer.close()
                                     if (softBmp != null) {
                                         val targetW = 720
                                         val scale = targetW.toFloat() / softBmp.width.coerceAtLeast(1)
