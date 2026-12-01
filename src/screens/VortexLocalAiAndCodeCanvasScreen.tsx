@@ -428,7 +428,45 @@ export const VortexCodeCanvasScreen: React.FC = () => {
     codeCanvas.diagramSpec ? 'preview' : 'editor'
   );
   const [aiWorking, setAiWorking] = useState(false);
+  const [runningCode, setRunningCode] = useState(false);
+  const [execOutput, setExecOutput] = useState('');
   const [canvasToast, setCanvasToast] = useState('');
+
+  const handleRunCode = async () => {
+    if (runningCode || !codeCanvas.code.trim()) return;
+    const langMap: Record<string, { language: string; version: string }> = {
+      CPP: { language: 'c++', version: '10.2.0' },
+      C: { language: 'c', version: '10.2.0' },
+      PYTHON: { language: 'python', version: '3.10.0' },
+      KOTLIN: { language: 'kotlin', version: '1.8.20' },
+      TYPESCRIPT: { language: 'typescript', version: '5.0.3' },
+      SQL: { language: 'sqlite3', version: '3.36.0' },
+    };
+    const spec = langMap[codeCanvas.language.toUpperCase()] || {
+      language: 'python',
+      version: '3.10.0',
+    };
+    setRunningCode(true);
+    setExecOutput('Compiling & executing on sandbox...');
+    try {
+      const res = await fetch('https://emkc.org/api/v2/piston/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          language: spec.language,
+          version: spec.version,
+          files: [{ content: codeCanvas.code }],
+        }),
+      });
+      const data = await res.json();
+      const out = (data?.run?.output || data?.compile?.output || 'No output produced.').trim();
+      setExecOutput(out);
+    } catch (err: any) {
+      setExecOutput(`Execution failed: ${err?.message || 'Check internet connection'}`);
+    } finally {
+      setRunningCode(false);
+    }
+  };
 
   const notifyCanvas = (msg: string) => {
     setCanvasToast(msg);
@@ -635,8 +673,29 @@ export const VortexCodeCanvasScreen: React.FC = () => {
           />
         )}
 
+        {execOutput ? (
+          <View style={[styles.editorContainer, { borderColor: VORTEX_PALETTE.success }]}>
+            <Text style={[styles.miniLabel, { color: VORTEX_PALETTE.success, marginBottom: 6 }]}>
+              TERMINAL OUTPUT
+            </Text>
+            <Text style={{ fontFamily: fonts.code, color: VORTEX_PALETTE.textPrimary, fontSize: 12 }}>
+              {execOutput}
+            </Text>
+          </View>
+        ) : null}
+
         <Text style={styles.sectionLabel}>AI CODE ENGINE TRANSFORMS</Text>
         <View style={styles.aiToolsRow}>
+          <TouchableOpacity
+            onPress={() => void handleRunCode()}
+            disabled={runningCode}
+            style={[styles.aiToolBtn, { borderColor: VORTEX_PALETTE.success, backgroundColor: VORTEX_PALETTE.successSoft }]}
+          >
+            <Text style={[styles.aiToolText, { color: VORTEX_PALETTE.success }]}>
+              {runningCode ? 'RUNNING...' : '▶ RUN'}
+            </Text>
+          </TouchableOpacity>
+          
           <TouchableOpacity
             onPress={() =>
               void handleAiTransform(
