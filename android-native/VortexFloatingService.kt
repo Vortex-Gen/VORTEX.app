@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
@@ -45,6 +46,7 @@ class VortexFloatingService : Service() {
         const val ACTION_UPDATE_CONFIG = "com.vortex.app.ORB_UPDATE"
         const val ACTION_TOGGLE = "com.vortex.app.ORB_TOGGLE"
         const val ACTION_SHOW_CARD = "com.vortex.app.ORB_SHOW_CARD"
+        const val ACTION_KEEP_AWAKE = "com.vortex.app.ORB_KEEP_AWAKE"
         private const val CHANNEL_ID = "vortex_orb_channel"
         private const val NOTIF_ID = 5051
     }
@@ -58,6 +60,7 @@ class VortexFloatingService : Service() {
     private val hideCardRunnable = Runnable { hideOutputCard() }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var keepAwakeLock: PowerManager.WakeLock? = null
     private var idleOpacity: Float = 0.40f
     private var glowColor: Int = Color.parseColor("#38BDF8")
     private var stealthMode: Boolean = false
@@ -109,6 +112,11 @@ class VortexFloatingService : Service() {
                 }
                 return START_STICKY
             }
+            ACTION_KEEP_AWAKE -> {
+                val enable = intent.getBooleanExtra("enable", false)
+                toggleKeepAwakeLock(enable)
+                return START_STICKY
+            }
         }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -129,6 +137,7 @@ class VortexFloatingService : Service() {
     override fun onDestroy() {
         isRunning = false
         mainHandler.removeCallbacksAndMessages(null)
+        toggleKeepAwakeLock(false)
         hideHudCapsule()
         hideOutputCard()
         orbView?.let { v ->
@@ -139,6 +148,25 @@ class VortexFloatingService : Service() {
         }
         orbView = null
         super.onDestroy()
+    }
+
+    private fun toggleKeepAwakeLock(enable: Boolean) {
+        try {
+            if (enable) {
+                if (keepAwakeLock == null) {
+                    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                    keepAwakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Vortex::AlwaysListenCore")
+                }
+                if (keepAwakeLock?.isHeld == false) {
+                    keepAwakeLock?.acquire(6 * 60 * 60 * 1000L)
+                }
+            } else {
+                if (keepAwakeLock?.isHeld == true) {
+                    keepAwakeLock?.release()
+                }
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     private fun parseHexSafe(hex: String?): Int? {
