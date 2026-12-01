@@ -136,15 +136,15 @@ class VortexAccessibilityService : AccessibilityService() {
 
     private fun startClipboardMonitor() {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        val listener = ClipboardManager.OnPrimaryClipChangedListener {
+        val listener = ClipboardManager.OnPrimaryClipChangedListener clipListener@ {
             try {
-                val clip = cm.primaryClip ?: return@addPrimaryClipChangedListener
-                if (clip.itemCount == 0) return@addPrimaryClipChangedListener
-                val text = clip.getItemAt(0).coerceToText(this)?.toString()?.trim() ?: return@addPrimaryClipChangedListener
-                if (text.length < 8 || text.length > 8000) return@addPrimaryClipChangedListener
+                val clip = cm.primaryClip ?: return@clipListener
+                if (clip.itemCount == 0) return@clipListener
+                val text = clip.getItemAt(0).coerceToText(this)?.toString()?.trim() ?: return@clipListener
+                if (text.length < 8 || text.length > 8000) return@clipListener
 
                 val hash = sha256Short(text)
-                if (hash == lastClipboardHash) return@addPrimaryClipChangedListener
+                if (hash == lastClipboardHash) return@clipListener
                 lastClipboardHash = hash
 
 
