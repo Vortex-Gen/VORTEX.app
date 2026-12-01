@@ -1,4 +1,4 @@
-import { Dimensions, NativeModules } from 'react-native';
+import { Dimensions, Linking, NativeModules } from 'react-native';
 import { ingestRagMemory } from '../db/vortexSqliteRag';
 import {
   GhostStepLog,
@@ -324,6 +324,50 @@ class VortexGhostAgent {
       await useVortexStore.getState().updateOrbSettings({ enabled: enable });
       const msg = enable ? 'Floating VORTEX Orb activated.' : 'Floating VORTEX Orb hidden.';
       return { handled: true, replyText: msg, spokenText: msg, actionType: 'os_fast' };
+    }
+
+    const ytMatch = command.match(
+      /^(?:open\s+youtube\s+(?:and\s+)?search|youtube\s+(?:pe|par)\s+search|play\s+on\s+youtube)\s+(.+)$/i
+    );
+    if (ytMatch) {
+      const q = ytMatch[1].trim();
+      await Linking.openURL(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`);
+      return {
+        handled: true,
+        replyText: `Opened YouTube search for "${q}".`,
+        spokenText: `Searching YouTube for ${q}`,
+        actionType: 'os_fast',
+      };
+    }
+
+    const googleMatch = command.match(
+      /^(?:google|search\s+(?:on\s+)?(?:google|chrome)|chrome\s+(?:pe|par)\s+search)\s+(.+)$/i
+    );
+    if (googleMatch) {
+      const q = googleMatch[1].trim();
+      await Linking.openURL(`https://www.google.com/search?q=${encodeURIComponent(q)}`);
+      return {
+        handled: true,
+        replyText: `Opened web search for "${q}".`,
+        spokenText: `Searching Google for ${q}`,
+        actionType: 'os_fast',
+      };
+    }
+
+    const mapsMatch = command.match(
+      /^(?:navigate\s+to|directions\s+to|maps\s+(?:pe|par))\s+(.+)$/i
+    );
+    if (mapsMatch) {
+      const place = mapsMatch[1].trim();
+      await Linking.openURL(
+        `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`
+      );
+      return {
+        handled: true,
+        replyText: `Launching Maps for "${place}".`,
+        spokenText: `Navigating to ${place}`,
+        actionType: 'os_fast',
+      };
     }
 
     const singleOpenMatch = command.match(
