@@ -11,6 +11,7 @@ import {
 } from '../store/useVortexStore';
 import { vortexGhostAgent } from './vortexGhostAgent';
 import { vortexVoiceWakeword } from './vortexVoiceWakeword';
+import { vortexWebAndPcBridge } from './vortexWebAndPcBridge';
 
 const { VortexBridge } = NativeModules;
 
@@ -222,9 +223,14 @@ class VortexMacroScheduler {
       results.push('Floating Orb activated');
     }
 
+    if (upperCmd.includes('PC_SYNC')) {
+      const syncReport = await vortexWebAndPcBridge.syncOutboxToPc();
+      results.push(syncReport.message);
+    }
+
     if (upperCmd.includes('AUDIO_VIVA')) {
       store.setActiveScreen('study_notebooks');
-      results.push('CSE Audio Viva ready');
+      results.push('CSE Audio Viva briefing active');
     }
 
     const cleanedNatural = commandText
@@ -265,6 +271,7 @@ class VortexMacroScheduler {
     if (action === 'QUICK_INJECT') {
       const res = await vortexGhostAgent.scanAndInjectScreen();
       this.postSystemBubbleToActiveChat(res.replyText);
+      void VortexBridge?.showFloatingHudCard?.('VORTEX Quick Inject', res.replyText.slice(0, 380));
       if (res.spokenText && store.wakewordEnabled) {
         await vortexVoiceWakeword.speakResponse(res.spokenText);
       }
@@ -276,6 +283,7 @@ class VortexMacroScheduler {
         'Analyze what is currently visible on my screen and summarize or solve any visible error/question concisely.'
       );
       this.postSystemBubbleToActiveChat(res.replyText);
+      void VortexBridge?.showFloatingHudCard?.('VORTEX Screen Scan', res.replyText.slice(0, 380));
       if (res.spokenText && store.wakewordEnabled) {
         await vortexVoiceWakeword.speakResponse(res.spokenText);
       }
@@ -290,6 +298,9 @@ class VortexMacroScheduler {
     this.postSystemBubbleToActiveChat(
       `Clipboard Error / Code Radar detected snippet:\n\n\`\`\`\n${preview}\n\`\`\`\nSay **"fix clipboard"** or tap **Inject** on the floating orb to solve and inject.`
     );
+    if (useVortexStore.getState().orbEnabled) {
+      void VortexBridge?.showFloatingHudCard?.('Clipboard Error Radar', preview.slice(0, 220));
+    }
 
     await ingestRagMemory({
       scope: 'cse_diploma',
@@ -322,6 +333,9 @@ class VortexMacroScheduler {
 
     if (otp) {
       this.postSystemBubbleToActiveChat(`OTP Captured (${sender}): **${otp}**`);
+      if (useVortexStore.getState().orbEnabled) {
+        void VortexBridge?.showFloatingHudCard?.(`OTP: ${otp}`, `Captured from ${sender}`);
+      }
     }
   }
 
