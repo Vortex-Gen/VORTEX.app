@@ -2,6 +2,7 @@ package com.vortex.app
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -12,8 +13,11 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Base64
+import android.util.DisplayMetrics
 import android.view.Display
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -35,6 +39,9 @@ class VortexAccessibilityService : AccessibilityService() {
 
         @Volatile
         var autoUnlockEnabled: Boolean = true
+
+        @Volatile
+        var autoUnlockPhoneEnabled: Boolean = true
 
         @Volatile
         var learnAppLockMode: Boolean = false
@@ -83,6 +90,12 @@ class VortexAccessibilityService : AccessibilityService() {
                 if (now - lastUnlockAttemptMs > 2500L) {
                     lastUnlockAttemptMs = now
                     mainHandler.postDelayed({ attemptAutoUnlock() }, 350L)
+                }
+            } else if (autoUnlockPhoneEnabled && isPhoneKeyguardLocked(pkg)) {
+                val now = System.currentTimeMillis()
+                if (now - lastUnlockAttemptMs > 3800L) {
+                    lastUnlockAttemptMs = now
+                    mainHandler.postDelayed({ attemptPhonePinUnlock(null) }, 350L)
                 }
             }
         }
@@ -140,6 +153,13 @@ class VortexAccessibilityService : AccessibilityService() {
     }
 
     private fun readVaultPin(): String? {
+    private fun isPhoneKeyguardLocked(pkg: String): Boolean {
+        if (pkg != "com.android.systemui") return false
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
+        return km.isKeyguardLocked
+    }
+
+    private fun readVaultPin(keyName: String = "applock_pin"): String? {
         return try {
             val masterKey = MasterKey.Builder(this)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
@@ -151,27 +171,54 @@ class VortexAccessibilityService : AccessibilityService() {
                 EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
             )
-            prefs.getString("applock_pin", null)
+            prefs.getString(keyName, null)
         } catch (_: Throwable) {
             null
         }
     }
 
-    private fun attemptAutoUnlock() {
-        val pin = readVaultPin() ?: return
-        if (pin.length < 4 || !pin.all { it.isDigit() }) return
-        val root = rootInActiveWindow ?: return
+    private fun enterPinDigits(pin: String, tapEnterAfter: Boolean, onComplete: ((Boolean) -> Unit)?) {
+        val root = rootInActiveWindow
+        if (root == null) {
+            onComplete?.invoke(false)
+            return
+        }
+
+        fun tapConfirmIfNeeded() {
+            if (!tapEnterAfter) {
+                onComplete?.invoke(true)
+                return
+            }
+            val currentRoot = rootInActiveWindow ?: root
+            val enterNodes = currentRoot.findAccessibilityNodeInfosByViewId("com.android.systemui:id/key_enter")
+            val targetEnter = enterNodes?.firstOrNull()
+                ?: currentRoot.findAccessibilityNodeInfosByText("OK")?.firstOrNull()
+                ?: currentRoot.findAccessibilityNodeInfosByText("Enter")?.firstOrNull()
+            if (targetEnter != null) {
+                val r = Rect()
+                targetEnter.getBoundsInScreen(r)
+                if (r.width() > 8 && r.height() > 8) {
+                    performGhostTap(r.exactCenterX(), r.exactCenterY()) { ok -> onComplete?.invoke(ok) }
+                    return
+                }
+            }
+            onComplete?.invoke(true)
+        }
 
         fun tapDigitAt(index: Int) {
-            if (index >= pin.length) return
+            if (index >= pin.length) {
+                mainHandler.postDelayed({ tapConfirmIfNeeded() }, 180L)
+                return
+            }
             val digit = pin[index].toString()
-            val candidates = root.findAccessibilityNodeInfosByText(digit)
+            val currentRoot = rootInActiveWindow ?: root
+            val candidates = currentRoot.findAccessibilityNodeInfosByText(digit)
             var tapped = false
             if (!candidates.isNullOrEmpty()) {
                 for (node in candidates) {
                     val txt = node.text?.toString()?.trim() ?: ""
                     val desc = node.contentDescription?.toString()?.trim() ?: ""
-                    if (txt == digit || desc == digit) {
+                    if (txt == digit || desc == digit || desc.startsWith("$digit,")) {
                         val rect = Rect()
                         node.getBoundsInScreen(rect)
                         if (rect.width() > 10 && rect.height() > 10) {
@@ -190,6 +237,57 @@ class VortexAccessibilityService : AccessibilityService() {
         }
 
         tapDigitAt(0)
+    }
+
+    private fun attemptAutoUnlock() {
+        val pin = readVaultPin("applock_pin") ?: return
+        if (pin.length < 4 || !pin.all { it.isDigit() }) return
+        enterPinDigits(pin, false, null)
+    }
+
+    private fun attemptPhonePinUnlock(callback: ((Boolean) -> Unit)?) {
+        val pin = readVaultPin("screen_lock_pin")
+        if (pin.isNullOrBlank() || pin.length < 4 || !pin.all { it.isDigit() }) {
+            callback?.invoke(false)
+            return
+        }
+        enterPinDigits(pin, true, callback)
+    }
+
+    fun wakeAndUnlockPhone(callback: (Boolean) -> Unit) {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            @Suppress("DEPRECATION")
+            val wakeLock = pm.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                    PowerManager.ON_AFTER_RELEASE,
+                "Vortex::ScreenWakeUnlock"
+            )
+            wakeLock.acquire(8000L)
+        } catch (_: Throwable) {
+        }
+
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (km == null || !km.isKeyguardLocked) {
+            callback(true)
+            return
+        }
+
+        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        wm.defaultDisplay.getRealMetrics(metrics)
+        val w = metrics.widthPixels.toFloat().coerceAtLeast(720f)
+        val h = metrics.heightPixels.toFloat().coerceAtLeast(1280f)
+
+        mainHandler.postDelayed({
+            performGhostSwipe(w * 0.5f, h * 0.84f, w * 0.5f, h * 0.24f, 260L) {
+                mainHandler.postDelayed({
+                    attemptPhonePinUnlock(callback)
+                }, 480L)
+            }
+        }, 320L)
     }
 
     fun performGhostTap(x: Float, y: Float, callback: (Boolean) -> Unit) {
