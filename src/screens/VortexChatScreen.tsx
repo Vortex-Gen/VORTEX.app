@@ -74,6 +74,9 @@ export const VortexChatScreen: React.FC = () => {
   const branchFromMessage = useVortexStore((s) => s.branchFromMessage);
   const setPlusSheetOpen = useVortexStore((s) => s.setPlusSheetOpen);
   const setActiveScreen = useVortexStore((s) => s.setActiveScreen);
+  const preferOfflineBrain = useVortexStore((s) => s.preferOfflineBrain);
+  const setLocalModelConfig = useVortexStore((s) => s.setLocalModelConfig);
+  const permissions = useVortexStore((s) => s.permissions);
 
   const notebooks = useVortexStore((s) => s.notebooks);
   const activeNotebookId = useVortexStore((s) => s.activeNotebookId);
@@ -90,6 +93,7 @@ export const VortexChatScreen: React.FC = () => {
   const [webSearchEnabled, setWebSearchEnabled] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [showScrollDown, setShowScrollDown] = useState(false);
 
   const flatListRef = useRef<FlatList<VortexMessage>>(null);
 
@@ -439,13 +443,22 @@ export const VortexChatScreen: React.FC = () => {
             ) : null}
           </View>
 
-          <VortexRichBlocks
-            content={item.content}
-            diagramSpec={item.diagramSpec}
-            generatedImageUrl={item.generatedImageUrl}
-            onRegenerateImage={handleRegenerateImageFromMessage}
-          />
-
+          {isGenerating && item.content === 'Analyzing intent & context...' ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 4 }}>
+              <ActivityIndicator size="small" color={accent.primary} />
+              <Text style={{ color: accent.primary, fontFamily: fonts.bold, fontSize: 12.5 }}>
+                VORTEX Neural Core thinking...
+              </Text>
+            </View>
+          ) : (
+            <VortexRichBlocks
+              content={item.content}
+              diagramSpec={item.diagramSpec}
+              generatedImageUrl={item.generatedImageUrl}
+              onRegenerateImage={handleRegenerateImageFromMessage}
+            />
+          )}
+          
           <View style={styles.msgActionBar}>
             <TouchableOpacity
               onPress={() => void handleCopyMessage(item)}
@@ -543,6 +556,27 @@ export const VortexChatScreen: React.FC = () => {
               Closed-loop UI execution, zero-comment code engine, live screen DOM vision, and offline RAG memory.
             </Text>
 
+            {!permissions.overlay || !permissions.accessibility ? (
+              <TouchableOpacity
+                onPress={() => setActiveScreen('orb_studio')}
+                style={[
+                  styles.starterCard,
+                  {
+                    width: '100%',
+                    borderColor: VORTEX_PALETTE.warning,
+                    backgroundColor: VORTEX_PALETTE.warningSoft,
+                  },
+                ]}
+              >
+                <Text style={[styles.starterTitle, { fontFamily: fonts.bold, color: VORTEX_PALETTE.warning }]}>
+                  ⚡ Setup Overlay & Accessibility Permissions
+                </Text>
+                <Text style={styles.starterSub}>
+                  Tap here to enable Floating ẞ Orb, Ghost Touch & Auto-Unlock
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+
             <View style={styles.starterGrid}>
               {QUICK_STARTERS.map((item, idx) => (
                 <TouchableOpacity
@@ -559,14 +593,33 @@ export const VortexChatScreen: React.FC = () => {
             </View>
           </ScrollView>
         ) : (
-          <FlatList
-            ref={flatListRef}
-            data={messages}
-            keyExtractor={(item) => item.id}
-            renderItem={renderMessageItem}
-            contentContainerStyle={styles.messagesListContent}
-            showsVerticalScrollIndicator={false}
-          />
+          <View style={styles.flexOne}>
+            <FlatList
+              ref={flatListRef}
+              data={messages}
+              keyExtractor={(item) => item.id}
+              renderItem={renderMessageItem}
+              contentContainerStyle={styles.messagesListContent}
+              showsVerticalScrollIndicator={false}
+              scrollEventThrottle={100}
+              onScroll={(e) => {
+                const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+                const distFromBottom = contentSize.height - layoutMeasurement.height - contentOffset.y;
+                setShowScrollDown(distFromBottom > 160);
+              }}
+            />
+            {showScrollDown ? (
+              <TouchableOpacity
+                onPress={() => flatListRef.current?.scrollToEnd({ animated: true })}
+                style={[
+                  styles.scrollBottomFab,
+                  { borderColor: accent.primary, backgroundColor: VORTEX_PALETTE.surfaceElevated },
+                ]}
+              >
+                <Text style={{ color: accent.primary, fontSize: 15, fontWeight: '800' }}>↓</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
         )}
 
         <View style={styles.dockContainer}>
@@ -616,6 +669,25 @@ export const VortexChatScreen: React.FC = () => {
                 ]}
               >
                 {webSearchEnabled ? 'WEB SEARCH: ON' : 'WEB SEARCH'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => setLocalModelConfig({ preferOffline: !preferOfflineBrain })}
+              style={[
+                styles.modePill,
+                preferOfflineBrain
+                  ? { backgroundColor: VORTEX_PALETTE.warningSoft, borderColor: VORTEX_PALETTE.warning }
+                  : { backgroundColor: VORTEX_PALETTE.surfacePill, borderColor: VORTEX_PALETTE.borderHairline },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.modePillText,
+                  { color: preferOfflineBrain ? VORTEX_PALETTE.warning : VORTEX_PALETTE.textSecondary },
+                ]}
+              >
+                {preferOfflineBrain ? 'LOCAL GGUF' : 'CLOUD AI'}
               </Text>
             </TouchableOpacity>
 
@@ -1001,6 +1073,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  scrollBottomFab: {
+    position: 'absolute',
+    right: 14,
+    bottom: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 6,
+  },
 });
-
-     
