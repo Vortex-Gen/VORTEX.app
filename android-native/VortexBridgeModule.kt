@@ -880,6 +880,51 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun setScreenUnlockEnabled(enabled: Boolean, promise: Promise) {
+        VortexAccessibilityService.autoUnlockPhoneEnabled = enabled
+        promise.resolve(true)
+    }
+
+    @ReactMethod
+    fun wakeAndUnlockDevice(promise: Promise) {
+        try {
+            val service = VortexAccessibilityService.instance
+            if (service != null) {
+                service.wakeAndUnlockPhone { ok -> promise.resolve(ok) }
+                return
+            }
+            val pm = reactContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+            @Suppress("DEPRECATION")
+            val wl = pm.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                "Vortex::FallbackScreenWake"
+            )
+            wl.acquire(5000L)
+            promise.resolve(false)
+        } catch (_: Throwable) {
+            promise.resolve(false)
+        }
+    }
+
+    @ReactMethod
+    fun setKeepAwakeMode(enable: Boolean, promise: Promise) {
+        try {
+            val intent = Intent(reactContext, VortexFloatingService::class.java).apply {
+                action = VortexFloatingService.ACTION_KEEP_AWAKE
+                putExtra("enable", enable)
+            }
+            if (VortexFloatingService.isRunning) {
+                reactContext.startService(intent)
+            } else {
+                ContextCompat.startForegroundService(reactContext, intent)
+            }
+            promise.resolve(true)
+        } catch (_: Throwable) {
+            promise.resolve(false)
+        }
+    }
+
+    @ReactMethod
     fun showFloatingHudCard(title: String, body: String, promise: Promise) {
         try {
             if (!Settings.canDrawOverlays(reactContext)) {
