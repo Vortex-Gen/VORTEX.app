@@ -42,6 +42,9 @@ export const VortexVoiceLiveScreen: React.FC = () => {
   const fontPreset = useVortexStore((s) => s.fontPreset);
   const elevenLabsVoiceId = useVortexStore((s) => s.elevenLabsVoiceId);
   const setElevenLabsVoiceId = useVortexStore((s) => s.setElevenLabsVoiceId);
+  const ttsEngine = useVortexStore((s) => s.ttsEngine);
+  const geminiTtsVoice = useVortexStore((s) => s.geminiTtsVoice);
+  const setTtsPreferences = useVortexStore((s) => s.setTtsPreferences);
   const voiceLanguage = useVortexStore((s) => s.voiceLanguage);
   const setVoiceLanguage = useVortexStore((s) => s.setVoiceLanguage);
   const zeroBeepMute = useVortexStore((s) => s.zeroBeepMute);
@@ -391,6 +394,22 @@ export const VortexVoiceLiveScreen: React.FC = () => {
           })}
         </View>
 
+        <Text style={styles.sectionLabel}>VOICE OUTPUT ENGINE</Text>
+        <View style={styles.langRow}>
+          {[{ id: 'auto' as const, label: 'Auto Cascade' }, { id: 'gemini_tts' as const, label: 'Gemini 3.8 TTS' }, { id: 'elevenlabs' as const, label: 'ElevenLabs' }, { id: 'android_tts' as const, label: 'Google Free' }].map((eng) => (
+            <TouchableOpacity key={eng.id} onPress={() => setTtsPreferences({ engine: eng.id })} style={[styles.langChip, ttsEngine === eng.id && { backgroundColor: accent.soft, borderColor: accent.primary }]}>
+              <Text style={[styles.langChipText, { fontSize: 10, color: ttsEngine === eng.id ? accent.primary : VORTEX_PALETTE.textSecondary }]}>{eng.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+        <Text style={styles.sectionLabel}>GOOGLE GEMINI NATIVE TTS VOICES</Text>
+        <View style={styles.langRow}>
+          {['Charon', 'Puck', 'Kore', 'Fenrir', 'Aoede'].map((vName) => (
+            <TouchableOpacity key={vName} onPress={() => setTtsPreferences({ geminiVoice: vName, engine: 'gemini_tts' })} style={[styles.langChip, geminiTtsVoice === vName && { backgroundColor: accent.soft, borderColor: accent.primary }]}>
+              <Text style={[styles.langChipText, { fontSize: 10, color: geminiTtsVoice === vName ? accent.primary : VORTEX_PALETTE.textSecondary }]}>{vName}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
         <Text style={styles.sectionLabel}>ELEVENLABS MULTILINGUAL V2 VOICE</Text>
         <View style={styles.voiceGrid}>
           {VOICE_PRESETS.map((v) => {

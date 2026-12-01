@@ -1,8 +1,6 @@
-import { useFonts } from 'expo-font';
-import { StatusBar } from 'expo-status-bar';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
-import { ActivityIndicator, PermissionsAndroid, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, NativeModules, PermissionsAndroid, Platform, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { VortexPlusActionSheet } from './src/components/VortexPlusActionSheet';
@@ -50,6 +48,7 @@ export default function App() {
       vortexMacroScheduler.start();
 
       vortexVoiceWakeword.setCommandHandler(async (spokenCommand: string) => {
+        try { await NativeModules.VortexBridge?.wakeAndUnlockDevice?.(); } catch (_e) {}
         const store = useVortexStore.getState();
         const sessionId = store.activeSessionId;
 
@@ -193,7 +192,6 @@ export default function App() {
         return <VortexLocalAiWakewordScreen />;
       case 'code_canvas':
         return <VortexCodeCanvasScreen />;
-        return <VortexLocalAiAndCodeCanvasScreen />;
       case 'chat':
       default:
         return <VortexChatScreen />;

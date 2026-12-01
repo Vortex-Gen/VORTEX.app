@@ -1,3 +1,5 @@
+import * as Clipboard from 'expo-clipboard';
+import * as FileSystem from 'expo-file-system';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -634,6 +636,9 @@ Ask ONE sharp, high-yield viva question followed immediately by a clear, spoken-
               </TouchableOpacity>
             </View>
 
+            <TouchableOpacity onPress={async () => { const all = await listRecentRagMemories(undefined, 100); const dest = (FileSystem.documentDirectory || '') + 'vortex_rag_backup.json'; await FileSystem.writeAsStringAsync(dest, JSON.stringify(all, null, 2)); await Clipboard.setStringAsync(dest); showBanner('Exported ' + all.length + ' RAG memories.'); }} style={[styles.saveRagBtn, { backgroundColor: VORTEX_PALETTE.surfaceElevated, borderWidth: 1, borderColor: accent.border }]}>
+              <Text style={[styles.saveRagBtnText, { color: accent.primary }]}>EXPORT RAG JSON BACKUP</Text>
+            </TouchableOpacity>
             <Text style={styles.sectionLabel}>STORED KNOWLEDGE NODES ({ragRecords.length})</Text>
             <View style={styles.ragList}>
               {ragRecords.map((rec) => (

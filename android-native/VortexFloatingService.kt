@@ -7,6 +7,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -118,6 +120,14 @@ class VortexFloatingService : Service() {
                 return START_STICKY
             }
         }
+        if (intent != null) {
+            idleOpacity = intent.getFloatExtra("opacity", 0.40f).coerceIn(0.15f, 1.0f)
+            stealthMode = intent.getBooleanExtra("stealth", false)
+            parseHexSafe(intent.getStringExtra("glowHex"))?.let { glowColor = it }
+        }
+        if (orbView == null) { mountOrbOverlay() } else { orbView?.updateTheme(glowColor, stealthMode); scheduleIdleDim() }
+        return START_STICKY
+    }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
@@ -534,10 +544,11 @@ class VortexFloatingService : Service() {
             setPadding(0, dpToPx(6), 0, 0)
         }
 
-        headerRow.addView(titleView)
-        headerRow.addView(closeBtn)
-        card.addView(headerRow)
-        card.addView(bodyView)
+        val actionsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dpToPx(8), 0, 0) }
+        val copyChip = TextView(this).apply { text = "COPY"; setTextColor(glowColor); setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f); typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); setPadding(dpToPx(8), dpToPx(4), dpToPx(12), dpToPx(4)); setOnClickListener { try { val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager; cm.setPrimaryClip(ClipData.newPlainText("VORTEX_HUD", body)); text = "COPIED" } catch (_: Throwable) {} } }
+        val injectChip = TextView(this).apply { text = "INJECT"; setTextColor(Color.parseColor("#10B981")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f); typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); setPadding(dpToPx(8), dpToPx(4), dpToPx(8), dpToPx(4)); setOnClickListener { hideOutputCard(); VortexAccessibilityService.instance?.injectTextToFocusedNode(body, false) {} } }
+        actionsRow.addView(copyChip); actionsRow.addView(injectChip)
+        headerRow.addView(titleView); headerRow.addView(closeBtn); card.addView(headerRow); card.addView(bodyView); card.addView(actionsRow)
 
         val cParams = WindowManager.LayoutParams(
             cardWidth,

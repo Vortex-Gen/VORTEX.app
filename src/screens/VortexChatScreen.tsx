@@ -11,6 +11,7 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  Vibration,
   View,
 } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
@@ -154,6 +155,7 @@ export const VortexChatScreen: React.FC = () => {
       if (overridePrompt === undefined) {
         setInputText('');
       }
+      Vibration.vibrate(14);
       clearPendingAttachments();
       setIsGenerating(true);
 

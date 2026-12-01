@@ -3,7 +3,7 @@ import {
   EmitterSubscription,
   NativeModules,
 } from 'react-native';
-import { ingestRagMemory } from '../db/vortexSqliteRag';
+import { ingestRagMemory, storeCapturedNotification } from '../db/vortexSqliteRag';
 import {
   useVortexStore,
   VortexMacroItem,
@@ -84,6 +84,10 @@ class VortexMacroScheduler {
       })
     );
 
+    this.subscriptions.push(DeviceEventEmitter.addListener('VORTEX_USER_STEP_RECORDED', (event) => {
+      const store = useVortexStore.getState(); if (!store.isRecordingWorkflow) return;
+      store.addRecordedStep({ id: 'u_' + Date.now() + '_' + (store.recordedDraftSteps.length + 1), order: store.recordedDraftSteps.length + 1, action: event?.action === 'inject_text' ? 'inject_text' : 'tap', packageName: String(event?.packageName || ''), viewId: event?.viewId ? String(event.viewId) : undefined, textAnchor: event?.textAnchor ? String(event.textAnchor) : undefined, descAnchor: event?.descAnchor ? String(event.descAnchor) : undefined, normX: Number(event?.normX || 0.5), normY: Number(event?.normY || 0.5), inputValue: event?.inputValue ? String(event.inputValue) : undefined, delayMs: 850 });
+    }));
     this.subscriptions.push(
       DeviceEventEmitter.addListener('VORTEX_SYSTEM_ASSIST_TRIGGERED', (event) => {
         void this.handleSystemAssistTrigger(event);
@@ -331,6 +335,7 @@ class VortexMacroScheduler {
       timestamp,
     });
 
+    void storeCapturedNotification({ id: key || ('notif_' + timestamp), packageName, sender, body, priority: String(event?.priority || 'DIRECT_CHAT'), otp, timestamp });
     if (otp) {
       this.postSystemBubbleToActiveChat(`OTP Captured (${sender}): **${otp}**`);
       if (useVortexStore.getState().orbEnabled) {

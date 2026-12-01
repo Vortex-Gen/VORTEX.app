@@ -105,6 +105,10 @@ export const VortexOrbStudioScreen: React.FC = () => {
   const [previewExpanded, setPreviewExpanded] = useState(true);
   const [pinDraft, setPinDraft] = useState('');
   const [pinFeedback, setPinFeedback] = useState('');
+  const [screenPinDraft, setScreenPinDraft] = useState('');
+  const [screenPinFeedback, setScreenPinFeedback] = useState('');
+  const [phoneAutoUnlock, setPhoneAutoUnlock] = useState(true);
+  const [keepAwakeActive, setKeepAwakeActive] = useState(false);
 
   useEffect(() => {
     void refreshNativeDiagnostics();
@@ -534,6 +538,22 @@ export const VortexOrbStudioScreen: React.FC = () => {
           </View>
 
           {pinFeedback ? <Text style={styles.pinFeedbackText}>{pinFeedback}</Text> : null}
+        </View>
+        <Text style={styles.sectionLabel}>PHONE LOCKSCREEN WAKE & AUTO-UNLOCK</Text>
+        <View style={styles.card}>
+          <TouchableOpacity onPress={() => { const n = !phoneAutoUnlock; setPhoneAutoUnlock(n); void VortexBridge?.setScreenUnlockEnabled?.(n); }} style={styles.toggleRow}>
+            <View style={styles.toggleInfo}><Text style={[styles.toggleTitle, { fontFamily: fonts.bold }]}>Wake Screen & Auto-Unlock with PIN</Text><Text style={styles.toggleSub}>Wakes display, swipes lockscreen & taps numeric PIN</Text></View>
+            <View style={[styles.stateBadge, { backgroundColor: phoneAutoUnlock ? accent.soft : VORTEX_PALETTE.surfacePill }]}><Text style={{ color: phoneAutoUnlock ? accent.primary : VORTEX_PALETTE.textMuted, fontSize: 10, fontWeight: '800' }}>{phoneAutoUnlock ? 'ARMED' : 'OFF'}</Text></View>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => { const n = !keepAwakeActive; setKeepAwakeActive(n); void VortexBridge?.setKeepAwakeMode?.(n); }} style={[styles.toggleRow, styles.borderTop]}>
+            <View style={styles.toggleInfo}><Text style={[styles.toggleTitle, { fontFamily: fonts.bold }]}>24/7 Screen-Off CPU Keep-Awake</Text><Text style={styles.toggleSub}>Holds partial wake-lock inside Orb service</Text></View>
+            <View style={[styles.stateBadge, { backgroundColor: keepAwakeActive ? VORTEX_PALETTE.warningSoft : VORTEX_PALETTE.surfacePill }]}><Text style={{ color: keepAwakeActive ? VORTEX_PALETTE.warning : VORTEX_PALETTE.textMuted, fontSize: 10, fontWeight: '800' }}>{keepAwakeActive ? 'AWAKE' : 'ECO'}</Text></View>
+          </TouchableOpacity>
+          <View style={[styles.pinRow, styles.borderTop]}>
+            <TextInput value={screenPinDraft} onChangeText={setScreenPinDraft} placeholder='Set 4-8 digit Phone Lock PIN...' placeholderTextColor={VORTEX_PALETTE.textMuted} keyboardType='number-pad' secureTextEntry maxLength={8} style={styles.pinInput} />
+            <TouchableOpacity onPress={async () => { const c = screenPinDraft.replace(/[^0-9]/g, ''); if (c.length < 4) { setScreenPinFeedback('Enter 4 to 8 numeric digits.'); return; } await VortexBridge?.saveSecureVaultItem?.('screen_lock_pin', c); setScreenPinDraft(''); setScreenPinFeedback('Lockscreen PIN encrypted in Keystore.'); }} style={[styles.savePinBtn, { backgroundColor: accent.primary }]}><Text style={styles.savePinText}>SAVE PIN</Text></TouchableOpacity>
+          </View>
+          {screenPinFeedback ? <Text style={styles.pinFeedbackText}>{screenPinFeedback}</Text> : null}
         </View>
       </ScrollView>
     </VortexNavigationShell>

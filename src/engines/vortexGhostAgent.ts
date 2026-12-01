@@ -1,5 +1,5 @@
 import { Dimensions, Linking, NativeModules } from 'react-native';
-import { ingestRagMemory } from '../db/vortexSqliteRag';
+import { getRecentNotifications, ingestRagMemory } from '../db/vortexSqliteRag';
 import {
   GhostStepLog,
   PendingSafetyAction,
@@ -253,6 +253,16 @@ class VortexGhostAgent {
       }
     }
 
+    if (/\b(unread messages|notification summary|aaj ke messages|recent notifications|messages batao)\b/.test(lower)) {
+      const notifs = await getRecentNotifications(15, 24);
+      if (notifs.length === 0) return { handled: true, replyText: 'No captured notifications in the last 24 hours.', spokenText: 'No unread notifications captured yet.', actionType: 'os_fast' };
+      const rawFeed = notifs.map((n) => '[' + n.sender + ']: ' + n.body).join('\n');
+      try { const sumRes = await vortexLlmRouter.generate({ prompt: 'Summarize these recent phone notifications concisely:\n' + rawFeed, mode: 'auto', useRag: false }); return { handled: true, replyText: sumRes.text, spokenText: sumRes.text, actionType: 'os_fast' }; } catch (_e) { return { handled: true, replyText: rawFeed, spokenText: 'You have ' + notifs.length + ' recent notifications.', actionType: 'os_fast' }; }
+    }
+    const waMatch = command.match(/^whatsapp\s+(?:message|msg|chat)\s+(?:to\s+)?([+0-9]{10,15})(?:\s*(?::|saying|-)\s*(.+))?$/i);
+    if (waMatch) { const digits = waMatch[1].replace(/[^0-9]/g, ''); const msgText = waMatch[2]?.trim() || ''; await Linking.openURL('https://wa.me/' + digits + (msgText ? '?text=' + encodeURIComponent(msgText) : '')); return { handled: true, replyText: 'Opened WhatsApp chat for +' + digits, spokenText: 'Opening WhatsApp chat.', actionType: 'os_fast' }; }
+    const sysSetMatch = command.match(/^(?:open|kholo)\s+(wifi|bluetooth|display|sound|location)\s+settings$/i);
+    if (sysSetMatch && VortexBridge?.openDeviceSettingsCategory) { const cat = sysSetMatch[1].toLowerCase(); await VortexBridge.openDeviceSettingsCategory(cat); return { handled: true, replyText: 'Opened ' + cat.toUpperCase() + ' settings.', spokenText: 'Opening ' + cat + ' settings', actionType: 'os_fast' }; }
     if (/\b(last otp|latest otp|otp kya|verification code)\b/.test(lower)) {
       if (this.latestOtp) {
         const msg = `Latest OTP from ${this.latestOtp.sender}: ${this.latestOtp.code}`;

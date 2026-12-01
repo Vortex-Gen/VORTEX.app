@@ -133,6 +133,10 @@ async function getDatabase(): Promise<SQLite.SQLiteDatabase | null> {
           created_at INTEGER NOT NULL,
           retry_count INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS vortex_notifications (
+          id TEXT PRIMARY KEY NOT NULL, package_name TEXT NOT NULL, sender TEXT NOT NULL,
+          body TEXT NOT NULL, priority TEXT NOT NULL, otp TEXT NOT NULL, timestamp INTEGER NOT NULL
+        );
       `);
       dbInstance = db;
       return db;
@@ -551,6 +555,18 @@ export async function getPendingPcSyncCount(): Promise<number> {
   }
 }
 
+export interface StoredNotificationRecord { id: string; packageName: string; sender: string; body: string; priority: string; otp: string; timestamp: number; }
+const fallbackNotifs: StoredNotificationRecord[] = [];
+export async function storeCapturedNotification(item: StoredNotificationRecord): Promise<void> {
+  const db = await getDatabase();
+  if (!db) { fallbackNotifs.unshift(item); if (fallbackNotifs.length > 80) fallbackNotifs.pop(); return; }
+  try { await db.runAsync('INSERT OR REPLACE INTO vortex_notifications (id, package_name, sender, body, priority, otp, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?)', [item.id, item.packageName, item.sender, item.body, item.priority, item.otp, item.timestamp]); } catch (_e) {}
+}
+export async function getRecentNotifications(limit = 25, hoursBack = 24): Promise<StoredNotificationRecord[]> {
+  const cutoff = Date.now() - hoursBack * 3600 * 1000; const db = await getDatabase();
+  if (!db) return fallbackNotifs.filter((n) => n.timestamp >= cutoff).slice(0, limit);
+  try { const rows = await db.getAllAsync<any>('SELECT * FROM vortex_notifications WHERE timestamp >= ? ORDER BY timestamp DESC LIMIT ?', [cutoff, limit]); return rows.map((r) => ({ id: r.id, packageName: r.package_name, sender: r.sender, body: r.body, priority: r.priority, otp: r.otp, timestamp: r.timestamp })); } catch (_e) { return []; }
+}
 export async function listRecentRagMemories(
   scope?: RagProjectScope,
   limit = 20

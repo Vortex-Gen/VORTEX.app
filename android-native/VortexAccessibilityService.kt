@@ -45,6 +45,9 @@ class VortexAccessibilityService : AccessibilityService() {
 
         @Volatile
         var learnAppLockMode: Boolean = false
+
+        @Volatile
+        var recordUserActions: Boolean = false
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -52,6 +55,8 @@ class VortexAccessibilityService : AccessibilityService() {
     private var lastScreenshotMs: Long = 0L
     private var lastUnlockAttemptMs: Long = 0L
     private var lastClipboardHash: String = ""
+    private var lastRecordedStepMs: Long = 0L
+    private var clipboardListener: ClipboardManager.OnPrimaryClipChangedListener? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -70,6 +75,10 @@ class VortexAccessibilityService : AccessibilityService() {
         if (instance === this) {
             instance = null
         }
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboardListener?.let { cm?.removePrimaryClipChangedListener(it) }
+        } catch (_: Throwable) {}
         mainHandler.removeCallbacksAndMessages(null)
         bgExecutor.shutdownNow()
         super.onDestroy()
@@ -98,12 +107,36 @@ class VortexAccessibilityService : AccessibilityService() {
                     mainHandler.postDelayed({ attemptPhonePinUnlock(null) }, 350L)
                 }
             }
+        } else if (recordUserActions && pkg != applicationContext.packageName && (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED || event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) {
+            val now = System.currentTimeMillis()
+            if (now - lastRecordedStepMs > 350L) {
+                lastRecordedStepMs = now
+                val src = event.source ?: return
+                val rect = Rect(); src.getBoundsInScreen(rect)
+                val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                val metrics = DisplayMetrics()
+                @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(metrics)
+                val sw = metrics.widthPixels.toFloat().coerceAtLeast(1f)
+                val sh = metrics.heightPixels.toFloat().coerceAtLeast(1f)
+                val isText = event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
+                val stepMap = Arguments.createMap().apply {
+                    putString("action", if (isText) "inject_text" else "tap")
+                    putString("packageName", pkg)
+                    putString("viewId", src.viewIdResourceName ?: "")
+                    putString("textAnchor", src.text?.toString()?.take(80) ?: "")
+                    putString("descAnchor", src.contentDescription?.toString()?.take(80) ?: "")
+                    putDouble("normX", (rect.exactCenterX() / sw).toDouble())
+                    putDouble("normY", (rect.exactCenterY() / sh).toDouble())
+                    if (isText) putString("inputValue", src.text?.toString()?.take(200) ?: "")
+                }
+                VortexBridgeModule.instance?.emitNativeEvent("VORTEX_USER_STEP_RECORDED", stepMap)
+            }
         }
     }
 
     private fun startClipboardMonitor() {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        cm.addPrimaryClipChangedListener {
+        val listener = ClipboardManager.OnPrimaryClipChangedListener {
             try {
                 val clip = cm.primaryClip ?: return@addPrimaryClipChangedListener
                 if (clip.itemCount == 0) return@addPrimaryClipChangedListener
@@ -136,6 +169,8 @@ class VortexAccessibilityService : AccessibilityService() {
             } catch (_: Throwable) {
             }
         }
+        clipboardListener = listener
+        cm.addPrimaryClipChangedListener(listener)
     }
 
     private fun isAppLockScreen(pkg: String): Boolean {
@@ -152,7 +187,6 @@ class VortexAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun readVaultPin(): String? {
     private fun isPhoneKeyguardLocked(pkg: String): Boolean {
         if (pkg != "com.android.systemui") return false
         val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false

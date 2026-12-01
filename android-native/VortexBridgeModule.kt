@@ -880,6 +880,29 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun setUserWorkflowRecording(enabled: Boolean, promise: Promise) {
+        VortexAccessibilityService.recordUserActions = enabled
+        promise.resolve(true)
+    }
+
+    @ReactMethod
+    fun openDeviceSettingsCategory(category: String, promise: Promise) {
+        try {
+            val action = when (category.lowercase()) {
+                "wifi" -> Settings.ACTION_WIFI_SETTINGS
+                "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+                "display" -> Settings.ACTION_DISPLAY_SETTINGS
+                "sound" -> Settings.ACTION_SOUND_SETTINGS
+                "location" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+                else -> Settings.ACTION_SETTINGS
+            }
+            val intent = Intent(action).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            reactContext.startActivity(intent)
+            promise.resolve(true)
+        } catch (t: Throwable) { promise.resolve(false) }
+    }
+
+    @ReactMethod
     fun setScreenUnlockEnabled(enabled: Boolean, promise: Promise) {
         VortexAccessibilityService.autoUnlockPhoneEnabled = enabled
         promise.resolve(true)

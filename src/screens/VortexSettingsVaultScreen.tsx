@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { VortexNavigationShell } from '../components/VortexNavigationShell';
+import { vortexLlmRouter } from '../engines/vortexLlmRouter';
 import { vortexVoiceWakeword } from '../engines/vortexVoiceWakeword';
 import { vortexWebAndPcBridge } from '../engines/vortexWebAndPcBridge';
 import { useVortexStore } from '../store/useVortexStore';
@@ -44,6 +45,8 @@ const SCALE_STEPS: VortexFontScale[] = ['compact', 'standard', 'large'];
 
 export const VortexSettingsVaultScreen: React.FC = () => {
   const geminiApiKeys = useVortexStore((s) => s.geminiKeyPool);
+  const geminiModel = useVortexStore((s) => s.geminiModel);
+  const setGeminiModel = useVortexStore((s) => s.setGeminiModel);
   const addGeminiApiKey = useVortexStore((s) => s.addGeminiApiKey);
   const removeGeminiApiKey = useVortexStore((s) => s.removeGeminiApiKey);
   const markGeminiKeyStatus = useVortexStore((s) => s.markGeminiKeyStatus);
@@ -82,6 +85,7 @@ export const VortexSettingsVaultScreen: React.FC = () => {
   const [busyPc, setBusyPc] = useState(false);
   const [testingVoice, setTestingVoice] = useState(false);
   const [vaultBanner, setVaultBanner] = useState('');
+  const [liveModels, setLiveModels] = useState<string[]>(['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.1-pro-preview', 'gemini-2.5-flash', 'gemini-2.5-computer-use-preview-10-2025']);
 
   const showNotice = (msg: string) => {
     setVaultBanner(msg);
@@ -189,7 +193,7 @@ export const VortexSettingsVaultScreen: React.FC = () => {
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionLabel}>GEMINI MULTI-KEY ROTATION POOL ({geminiApiKeys.length})</Text>
           {geminiApiKeys.length > 0 ? (
-            <TouchableOpacity onPress={() => resetGeminiKeyCooldowns()}>
+            <TouchableOpacity onPress={() => { geminiApiKeys.forEach((k) => markGeminiKeyStatus(k.maskedKey, 'active', 0)); showNotice('All Gemini cooldowns cleared.'); }}>
               <Text style={[styles.actionLink, { color: accent.primary }]}>RESET COOLDOWNS</Text>
             </TouchableOpacity>
           ) : null}
@@ -239,7 +243,7 @@ export const VortexSettingsVaultScreen: React.FC = () => {
                 const inCooldown = item.cooldownUntil && item.cooldownUntil > Date.now();
                 const statusColor = inCooldown
                   ? VORTEX_PALETTE.warning
-                  : item.status === 'exhausted'
+                  : item.status === 'invalid'
                   ? VORTEX_PALETTE.danger
                   : VORTEX_PALETTE.success;
 
@@ -276,8 +280,18 @@ export const VortexSettingsVaultScreen: React.FC = () => {
               })}
             </View>
           )}
+          <Text style={styles.miniLabel}>PRIMARY GEMINI MODEL ({geminiModel})</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.voicePresetRow}>
+            {liveModels.map((mId) => (
+              <TouchableOpacity key={mId} onPress={() => { setGeminiModel(mId); showNotice('Model: ' + mId); }} style={[styles.voicePresetChip, geminiModel === mId && { backgroundColor: accent.soft, borderColor: accent.primary }]}>
+                <Text style={[styles.voicePresetName, { color: geminiModel === mId ? accent.primary : VORTEX_PALETTE.textPrimary }]}>{mId}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+          <TouchableOpacity onPress={async () => { const f = await vortexLlmRouter.fetchAvailableGeminiModels(); if (f.length > 0) { const list = f.filter((m) => m.methods.includes('generateContent')).map((m) => m.id); setLiveModels(list); showNotice('Loaded ' + list.length + ' live models.'); } else showNotice('Add Gemini key first.'); }} style={[styles.secondaryMiniBtn, { borderColor: accent.border }]}>
+            <Text style={[styles.secondaryMiniBtnText, { color: accent.primary }]}>FETCH ALL LIVE MODELS (PAGE 1 + PAGE 2)</Text>
+          </TouchableOpacity>
         </View>
-
         <Text style={styles.sectionLabel}>ELEVENLABS MULTILINGUAL V2 VOICE ENGINE</Text>
         <View style={[styles.card, { borderColor: accent.border }]}>
                     <TouchableOpacity
@@ -494,7 +508,6 @@ export const VortexSettingsVaultScreen: React.FC = () => {
 
         <Text style={styles.sectionLabel}>DORMANT PC SYNC BRIDGE (VORTEX.LOCAL)</Text>
         <View style={styles.card}>
-          <TouchableOpacity
           <TouchableOpacity
             onPress={() => void handleTestPcHandshake()}
             style={styles.toggleRow}

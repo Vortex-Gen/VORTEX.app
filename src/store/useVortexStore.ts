@@ -202,8 +202,11 @@ export interface VortexState {
   isGenerating: boolean;
 
   geminiKeyPool: ApiKeyEntry[];
+  geminiModel: string;
   elevenLabsKeyPool: ApiKeyEntry[];
   elevenLabsVoiceId: string;
+  ttsEngine: 'auto' | 'gemini_tts' | 'elevenlabs' | 'android_tts';
+  geminiTtsVoice: string;
   voiceLanguage: 'hi-IN' | 'en-IN' | 'ur-IN';
 
   localModelPath: string;
@@ -300,6 +303,8 @@ export interface VortexState {
   getRawElevenLabsKeys: () => Promise<string[]>;
   markElevenLabsKeyStatus: (maskedPrefix: string, status: ApiKeyEntry['status'], cooldownMs?: number) => void;
   setElevenLabsVoiceId: (voiceId: string) => void;
+  setGeminiModel: (model: string) => void;
+  setTtsPreferences: (cfg: { engine?: 'auto' | 'gemini_tts' | 'elevenlabs' | 'android_tts'; geminiVoice?: string }) => void;
   setVoiceLanguage: (lang: 'hi-IN' | 'en-IN' | 'ur-IN') => void;
 
   setLocalModelConfig: (cfg: {
@@ -406,8 +411,11 @@ export const useVortexStore = create<VortexState>((set, get) => ({
   isGenerating: false,
 
   geminiKeyPool: [],
+  geminiModel: 'gemini-3.8-flash',
   elevenLabsKeyPool: [],
   elevenLabsVoiceId: 'N2lEZeeBudC5cNxqDtxf',
+  ttsEngine: 'auto',
+  geminiTtsVoice: 'Charon',
   voiceLanguage: 'hi-IN',
 
   localModelPath: '',
@@ -496,8 +504,11 @@ export const useVortexStore = create<VortexState>((set, get) => ({
           sessions: validSessions,
           activeSessionId: activeId,
           geminiKeyPool: Array.isArray(parsed.geminiKeyPool) ? parsed.geminiKeyPool : [],
+          geminiModel: parsed.geminiModel || 'gemini-3.8-flash',
           elevenLabsKeyPool: Array.isArray(parsed.elevenLabsKeyPool) ? parsed.elevenLabsKeyPool : [],
           elevenLabsVoiceId: parsed.elevenLabsVoiceId || 'N2lEZeeBudC5cNxqDtxf',
+          ttsEngine: parsed.ttsEngine || 'auto',
+          geminiTtsVoice: parsed.geminiTtsVoice || 'Charon',
           voiceLanguage: parsed.voiceLanguage || 'hi-IN',
           localModelPath: parsed.localModelPath || '',
           localModelName: parsed.localModelName || 'Qwen2.5-Coder-1.5B-Instruct-Q4_K_M.gguf',
@@ -565,8 +576,11 @@ export const useVortexStore = create<VortexState>((set, get) => ({
         sessions: trimmedSessions,
         activeSessionId: s.activeSessionId,
         geminiKeyPool: s.geminiKeyPool,
+        geminiModel: s.geminiModel,
         elevenLabsKeyPool: s.elevenLabsKeyPool,
         elevenLabsVoiceId: s.elevenLabsVoiceId,
+        ttsEngine: s.ttsEngine,
+        geminiTtsVoice: s.geminiTtsVoice,
         voiceLanguage: s.voiceLanguage,
         localModelPath: s.localModelPath,
         localModelName: s.localModelName,
@@ -899,6 +913,17 @@ export const useVortexStore = create<VortexState>((set, get) => ({
 
   setElevenLabsVoiceId: (voiceId) => {
     set({ elevenLabsVoiceId: voiceId.trim() || 'N2lEZeeBudC5cNxqDtxf' });
+    void get().persistStore();
+  },
+  setGeminiModel: (model) => {
+    set({ geminiModel: model.trim().replace(/^models\//, '') || 'gemini-3.8-flash' });
+    void get().persistStore();
+  },
+  setTtsPreferences: (cfg) => {
+    set((state) => ({
+      ttsEngine: cfg.engine !== undefined ? cfg.engine : state.ttsEngine,
+      geminiTtsVoice: cfg.geminiVoice !== undefined ? cfg.geminiVoice : state.geminiTtsVoice,
+    }));
     void get().persistStore();
   },
 

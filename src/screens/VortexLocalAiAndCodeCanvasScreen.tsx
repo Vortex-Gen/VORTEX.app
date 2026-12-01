@@ -1,5 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system';
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
@@ -32,7 +33,6 @@ const CANVAS_LANGUAGES = ['CPP', 'PYTHON', 'KOTLIN', 'TYPESCRIPT', 'SQL', 'C'];
 
 export const VortexLocalAiWakewordScreen: React.FC = () => {
   const preferOfflineBrain = useVortexStore((s) => s.preferOfflineBrain);
-  const setPreferOfflineBrain = useVortexStore((s) => s.setPreferOfflineBrain);
   const localModelPath = useVortexStore((s) => s.localModelPath);
   const localModelName = useVortexStore((s) => s.localModelName);
   const localModelLoaded = useVortexStore((s) => s.localModelLoaded);
@@ -55,6 +55,8 @@ export const VortexLocalAiWakewordScreen: React.FC = () => {
   const [phraseDraft, setPhraseDraft] = useState(wakewordPhrase);
   const [busyModel, setBusyModel] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [ggufUrlDraft, setGgufUrlDraft] = useState('https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf');
+  const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
 
   const handleScanDefaultFolder = async () => {
     setBusyModel(true);
@@ -156,7 +158,7 @@ export const VortexLocalAiWakewordScreen: React.FC = () => {
         <Text style={styles.sectionLabel}>EXECUTION ROUTING PRIORITY</Text>
         <View style={[styles.card, { borderColor: accent.border }]}>
           <TouchableOpacity
-            onPress={() => setPreferOfflineBrain(!preferOfflineBrain)}
+            onPress={() => setLocalModelConfig({ preferOffline: !preferOfflineBrain })}
             style={styles.toggleRow}
           >
             <View style={styles.toggleInfo}>
@@ -336,6 +338,13 @@ export const VortexLocalAiWakewordScreen: React.FC = () => {
           </TouchableOpacity>
         </View>
 
+        <Text style={styles.sectionLabel}>IN-APP GGUF DOWNLOADER</Text>
+        <View style={[styles.card, { borderColor: accent.border }]}>
+          <TextInput value={ggufUrlDraft} onChangeText={setGgufUrlDraft} placeholder='Paste HuggingFace .gguf URL...' placeholderTextColor={VORTEX_PALETTE.textMuted} autoCapitalize='none' style={styles.inputField} />
+          <TouchableOpacity disabled={downloadProgress !== null} onPress={async () => { const u = ggufUrlDraft.trim(); if (!u.startsWith('http')) return; const d = (FileSystem.documentDirectory || '') + 'models/'; await FileSystem.makeDirectoryAsync(d, { intermediates: true }); const fn = u.split('/').pop()?.split('?')[0] || 'model.gguf'; setDownloadProgress(0); const dl = FileSystem.createDownloadResumable(u, d + fn, {}, (p) => { if (p.totalBytesExpectedToWrite > 0) setDownloadProgress(Math.round((p.totalBytesWritten / p.totalBytesExpectedToWrite) * 100)); }); try { const r = await dl.downloadAsync(); if (r?.uri) { await vortexLlmRouter.ensureLocalEngineReady(r.uri); setFeedback('Loaded ' + fn); } } catch (e: any) { setFeedback(e?.message || 'Download failed.'); } finally { setDownloadProgress(null); } }} style={[styles.secondaryBtn, { borderColor: accent.border }]}>
+            <Text style={[styles.secondaryBtnText, { color: accent.primary }]}>{downloadProgress !== null ? ('DOWNLOADING ' + downloadProgress + '%...') : 'DOWNLOAD & LOAD GGUF'}</Text>
+          </TouchableOpacity>
+        </View>
         <Text style={styles.sectionLabel}>OFFLINE WAKEWORD ENGINE ("HEY VORTEX")</Text>
         <View style={[styles.card, { borderColor: accent.border }]}>
           <TouchableOpacity onPress={() => void handleToggleWakeword()} style={styles.toggleRow}>

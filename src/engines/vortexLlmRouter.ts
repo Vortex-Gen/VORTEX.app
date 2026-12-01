@@ -40,7 +40,7 @@ export interface LlmGenerateOutput {
   ragMatchesCount: number;
 }
 
-const GEMINI_MODEL_CASCADE = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+const GEMINI_MODEL_CASCADE = ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest'];
 
 const DEFAULT_GGUF_DIRS = [
   'file:///storage/emulated/0/Vortex/model/',
@@ -185,6 +185,23 @@ class VortexLlmRouter {
   private loadedModelPath = '';
   private initLock: Promise<boolean> | null = null;
   private roundRobinIndex = 0;
+
+  public async fetchAvailableGeminiModels(): Promise<Array<{ id: string; displayName: string; methods: string[] }>> {
+    const rawKeys = await useVortexStore.getState().getRawGeminiKeys();
+    const apiKey = rawKeys[0]; if (!apiKey) return [];
+    const collected: Array<{ id: string; displayName: string; methods: string[] }> = []; let pageToken = '';
+    for (let page = 0; page < 4; page += 1) {
+      const qs = pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '';
+      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?key=' + encodeURIComponent(apiKey) + qs);
+      if (!res.ok) break; const data = await res.json();
+      for (const m of (Array.isArray(data?.models) ? data.models : [])) {
+        const id = String(m?.name || '').replace(/^models\//, ''); if (!id) continue;
+        collected.push({ id, displayName: String(m?.displayName || id), methods: Array.isArray(m?.supportedGenerationMethods) ? m.supportedGenerationMethods : [] });
+      }
+      if (!data?.nextPageToken) break; pageToken = String(data.nextPageToken);
+    }
+    return collected;
+  }
 
   public async resolveLocalGgufPath(): Promise<string | null> {
     const store = useVortexStore.getState();
@@ -436,7 +453,9 @@ class VortexLlmRouter {
     const keysToTry = eligibleKeys.length > 0 ? eligibleKeys : rawKeys;
     let lastError: Error = new Error('All Gemini API nodes failed');
 
-    for (const modelName of GEMINI_MODEL_CASCADE) {
+    const preferredModel = store.geminiModel?.trim();
+    const modelCascade = preferredModel ? Array.from(new Set([preferredModel, ...GEMINI_MODEL_CASCADE])) : GEMINI_MODEL_CASCADE;
+    for (const modelName of modelCascade) {
       for (let attempt = 0; attempt < keysToTry.length; attempt += 1) {
         const idx = (this.roundRobinIndex + attempt) % keysToTry.length;
         const apiKey = keysToTry[idx];

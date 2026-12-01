@@ -197,6 +197,7 @@ export const VortexMacrosAndWorkflowsScreen: React.FC = () => {
     if (recordedDraftSteps.length === 0) return;
     const name = wfNameDraft.trim() || `Ghost Flow #${workflows.length + 1}`;
     const trigger = wfTriggerDraft.trim() || name.toLowerCase();
+    void VortexBridge?.setUserWorkflowRecording?.(false);
     saveDraftWorkflow(name, trigger);
     setWfNameDraft('');
     setWfTriggerDraft('');
@@ -572,7 +573,7 @@ export const VortexMacrosAndWorkflowsScreen: React.FC = () => {
 
               <View style={styles.recControlRow}>
                 <TouchableOpacity
-                  onPress={() => setWorkflowRecording(!isRecordingWorkflow)}
+                  onPress={() => { const next = !isRecordingWorkflow; setWorkflowRecording(next); void VortexBridge?.setUserWorkflowRecording?.(next); }}
                   style={[
                     styles.recBtn,
                     isRecordingWorkflow
