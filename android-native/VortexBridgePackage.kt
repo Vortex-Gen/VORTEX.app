@@ -7,7 +7,11 @@ import com.facebook.react.uimanager.ViewManager
 
 class VortexBridgePackage : ReactPackage {
     override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> {
-        return listOf(VortexBridgeModule(reactContext))
+        return listOf(
+            VortexBridgeModule(reactContext),
+            VortexMemoryArbiter(reactContext),
+            VortexVoiceEngine(reactContext)
+        )
     }
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> {
