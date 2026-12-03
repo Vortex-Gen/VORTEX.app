@@ -1,1 +1,13 @@
-node_modules
+node_modules/
+.expo/
+android/
+ios/
+dist/
+build/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+.DS_Store
