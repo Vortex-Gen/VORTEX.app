@@ -191,9 +191,14 @@ export async function speakVortexResponse(fullText: string): Promise<void> {
 
     if (elUri) {
       await playAudioFileBlocking(elUri);
-    } else if (NativeModules.VortexBridge?.speakOfflineTts) {
+    } else if (NativeModules.VortexVoiceEngine?.synthesizeOffline || NativeModules.VortexBridge?.speakOfflineTts) {
       const outWav = `${FileSystem.cacheDirectory?.replace('file://', '') || '/data/user/0/com.vortex.app/cache/'}offline_${Date.now()}.wav`;
-      const wavPath: string = await NativeModules.VortexBridge.speakOfflineTts(sentence, outWav);
+      let wavPath = '';
+      if (NativeModules.VortexVoiceEngine?.synthesizeOffline) {
+        wavPath = await NativeModules.VortexVoiceEngine.synthesizeOffline(sentence, outWav);
+      } else if (NativeModules.VortexBridge?.speakOfflineTts) {
+        wavPath = await NativeModules.VortexBridge.speakOfflineTts(sentence, outWav);
+      }
       if (wavPath && !isCancelled) {
         await playAudioFileBlocking(`file://${wavPath}`);
       }
@@ -220,11 +225,19 @@ export async function startNativeWakewordDaemon(
   });
 
   const assets = await scanVortexAssets();
-  if (NativeModules.VortexBridge?.startVoiceEngine) {
-    return NativeModules.VortexBridge.startVoiceEngine({
+  const engineModule = NativeModules.VortexVoiceEngine || NativeModules.VortexBridge;
+  if (engineModule?.startVoiceEngine) {
+    return engineModule.startVoiceEngine({
       wakewordDir: assets.wakewordDir,
       sttDir: assets.sttDir,
+      ttsDir: assets.ttsDir,
+      wakewordFiles: assets.wakewordFiles,
+      sttFiles: assets.sttFiles,
+      ttsFiles: assets.ttsFiles,
     });
+  } else if (engineModule?.startVoiceLoop) {
+    engineModule.startVoiceLoop(assets.wakewordDir, assets.sttDir);
+    return true;
   }
   return false;
 }

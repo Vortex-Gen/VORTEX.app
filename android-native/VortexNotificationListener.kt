@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import com.facebook.react.ReactApplication
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.WritableMap
@@ -23,7 +24,7 @@ class VortexNotificationListener : NotificationListenerService() {
 
     companion object {
         private const val TAG = "VortexNotificationListener"
-        private const val EVENT_NAME = "VortexNotificationEvent"
+        private const val EVENT_NAME = "VORTEX_NOTIFICATION_EVENT"
         private const val CLIPBOARD_WATCH_ACTION = "com.vortex.app.CLIPBOARD_WATCH"
         private const val MAX_OFFLINE_QUEUE_SIZE = 150
         private const val STORAGE_QUOTA_BYTES = 5 * 1024 * 1024L
@@ -34,7 +35,6 @@ class VortexNotificationListener : NotificationListenerService() {
             try {
                 val service = activeInstance ?: return false
                 val sbn = service.getActiveNotifications().find { it.key == notificationKey } ?: return false
-                val wearableExtender = Notification.WearableExtender(sbn.notification)
                 for (action in sbn.notification.actions) {
                     if (action != null && action.remoteInputs != null) {
                         for (remoteInput in action.remoteInputs) {
@@ -114,17 +114,13 @@ class VortexNotificationListener : NotificationListenerService() {
             executor.submit {
                 try {
                     val payloadMap = Arguments.createMap().apply {
-                        putString("type", "posted")
                         putString("key", notificationKey)
                         putString("packageName", packageName)
                         putString("title", title)
-                        putString("text", text)
-                        putString("subText", subText)
-                        putString("category", category)
-                        putString("channelId", channelId)
-                        putBoolean("canReply", canReply)
-                        putDouble("postTime", postTime.toDouble())
-                        putDouble("timestamp", System.currentTimeMillis().toDouble())
+                        putString("body", text)
+                        putString("otp", "")
+                        putBoolean("canDirectReply", canReply)
+                        putDouble("timestamp", postTime.toDouble())
                     }
 
                     if (isMemoryConstrained()) {
@@ -233,7 +229,7 @@ class VortexNotificationListener : NotificationListenerService() {
 
     private fun emitToReactSafely(payload: WritableMap) {
         try {
-            val context = reactContext
+            val context = reactContext ?: (application as? ReactApplication)?.reactNativeHost?.reactInstanceManager?.currentReactContext
             if (context != null && context.hasActiveCatalystInstance()) {
                 context
                     .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
@@ -266,7 +262,7 @@ class VortexNotificationListener : NotificationListenerService() {
                 put("title", payload.getString("title") ?: "")
                 put("text", payload.getString("text") ?: "")
                 put("subText", payload.getString("subText") ?: "")
-                put("canReply", payload.getBoolean("canReply"))
+                put("canReply", payload.getBoolean("canDirectReply"))
                 put("timestamp", System.currentTimeMillis())
             }
 
@@ -281,7 +277,7 @@ class VortexNotificationListener : NotificationListenerService() {
         try {
             executor.scheduleAtFixedRate({
                 try {
-                    val context = reactContext
+                    val context = reactContext ?: (application as? ReactApplication)?.reactNativeHost?.reactInstanceManager?.currentReactContext
                     if (context != null && context.hasActiveCatalystInstance()) {
                         val queueDir = File(filesDir, "vortex_notification_queue")
                         if (queueDir.exists() && queueDir.isDirectory) {
@@ -292,13 +288,12 @@ class VortexNotificationListener : NotificationListenerService() {
                                         val content = file.readText(StandardCharsets.UTF_8)
                                         val obj = JSONObject(content)
                                         val map = Arguments.createMap().apply {
-                                            putString("type", obj.optString("type", "posted"))
                                             putString("key", obj.optString("key", ""))
                                             putString("packageName", obj.optString("packageName", ""))
                                             putString("title", obj.optString("title", ""))
-                                            putString("text", obj.optString("text", ""))
-                                            putString("subText", obj.optString("subText", ""))
-                                            putBoolean("canReply", obj.optBoolean("canReply", false))
+                                            putString("body", obj.optString("text", ""))
+                                            putString("otp", "")
+                                            putBoolean("canDirectReply", obj.optBoolean("canReply", false))
                                             putDouble("timestamp", obj.optDouble("timestamp", System.currentTimeMillis().toDouble()))
                                         }
                                         context

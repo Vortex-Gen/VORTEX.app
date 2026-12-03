@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { 
   ModelProvider, 
   ChatThread, 
@@ -16,6 +17,15 @@ import {
   TaskStatus,
   AgentRole
 } from '../types';
+
+export interface WorkflowMacroItem {
+  id: string;
+  name: string;
+  payloadJson: string;
+  hour: number;
+  minute: number;
+  daysMask: number;
+}
 
 export interface ExtendedVortexState {
   activeScreen: string;
@@ -65,6 +75,19 @@ export interface ExtendedVortexState {
   diagnosticsLogs: VortexRuntimeDiagnosticsLog[];
   appendDiagnosticLog: (log: VortexRuntimeDiagnosticsLog) => void;
   clearDiagnosticsLogs: () => void;
+  loadedFontFamilies: string[];
+  setLoadedFontFamilies: (families: string[]) => void;
+  macros: WorkflowMacroItem[];
+  upsertMacro: (macro: WorkflowMacroItem) => void;
+  orbEnabled: boolean;
+  orbStealthMode: boolean;
+  wakewordEnabled: boolean;
+  updateOrbSettings: (enabled: boolean, stealthMode: boolean) => void;
+  isRecordingWorkflow: boolean;
+  recordedDraftSteps: any[];
+  addRecordedStep: (step: any) => void;
+  haltGhostLoop: boolean;
+  resolveSafetyAction: (actionId: string) => void;
   refreshDeviceMemoryState: () => Promise<void>;
   resetStoreToDefaults: () => void;
   persistStateToLocalStorage: () => Promise<void>;
@@ -521,8 +544,87 @@ export const useVortexStore = create<ExtendedVortexState>((set, get) => ({
       console.error(error);
     }
   },
+
+  loadedFontFamilies: [],
+  setLoadedFontFamilies: (families) => {
+    try {
+      set({ loadedFontFamilies: families });
+    } catch (error) {
+      console.error(error);
+    }
+  },
+
+  macros: [],
+  upsertMacro: (macro) => {
+    try {
+      set((state) => {
+        const existing = state.macros.findIndex((m) => m.id === macro.id);
+        const nextMacros = existing >= 0 
+          ? state.macros.map((m) => m.id === macro.id ? macro : m)
+          : [...state.macros, macro];
+        AsyncStorage.setItem('vortex_persisted_macros_v5', JSON.stringify(nextMacros)).catch(() => {});
+        return { macros: nextMacros };
+      });
+    } catch (error) {
+      console.error(error);
+    }
+  },
+
+  orbEnabled: false,
+  orbStealthMode: false,
+  wakewordEnabled: true,
+  updateOrbSettings: (enabled, stealthMode) => {
+    try {
+      set({ orbEnabled: enabled, orbStealthMode: stealthMode });
+      AsyncStorage.setItem('vortex_orb_settings_v5', JSON.stringify({ enabled, stealthMode })).catch(() => {});
+    } catch (error) {
+      console.error(error);
+    }
+  },
+
+  isRecordingWorkflow: false,
+  recordedDraftSteps: [],
+  addRecordedStep: (step) => {
+    try {
+      set((state) => ({ recordedDraftSteps: [...state.recordedDraftSteps, step] }));
+    } catch (error) {
+      console.error(error);
+    }
+  },
+
+  haltGhostLoop: false,
+  resolveSafetyAction: (actionId) => {
+    try {
+      set({ haltGhostLoop: true });
+    } catch (error) {
+      console.error(error);
+    }
+  },
   
   refreshDeviceMemoryState: async () => {
+    try {
+      const telemetry = await NativeModules.VortexBridge?.getSystemTelemetry?.();
+      if (telemetry && typeof telemetry.availMemMb === 'number') {
+        const freeMb = telemetry.availMemMb;
+        const totalMb = telemetry.totalMemMb || 4096;
+        const usage = Math.round(((totalMb - freeMb) / totalMb) * 100);
+        set((state) => ({
+          deviceSnapshot: {
+            ...state.deviceSnapshot,
+            freeRamMb: freeMb,
+            totalRamMb: totalMb,
+            timestamp: Date.now()
+          },
+          systemHealth: {
+            ...state.systemHealth,
+            memoryUsagePercentage: usage,
+            lastHealthCheckTimestamp: Date.now()
+          }
+        }));
+        return;
+      }
+    } catch {}
+
     try {
       const freeMb = 1600 + Math.floor(Math.random() * 400);
       const usage = Math.round(((4096 - freeMb) / 4096) * 100);
@@ -561,12 +663,14 @@ export const useVortexStore = create<ExtendedVortexState>((set, get) => ({
         messages: currentState.messages,
         userPreferences: currentState.userPreferences,
         studioProjects: currentState.studioProjects,
-        workflows: currentState.workflows
+        workflows: currentState.workflows,
+        macros: currentState.macros,
+        orbEnabled: currentState.orbEnabled,
+        orbStealthMode: currentState.orbStealthMode,
+        wakewordEnabled: currentState.wakewordEnabled
       };
       const serialized = JSON.stringify(payload);
-      if (globalThis && (globalThis as any).localStorage) {
-        (globalThis as any).localStorage.setItem('vortex_persisted_state_v5', serialized);
-      }
+      await AsyncStorage.setItem('vortex_persisted_state_v5', serialized);
     } catch (error) {
       console.error(error);
     }
@@ -574,19 +678,21 @@ export const useVortexStore = create<ExtendedVortexState>((set, get) => ({
 
   hydrateStateFromLocalStorage: async () => {
     try {
-      if (globalThis && (globalThis as any).localStorage) {
-        const raw = (globalThis as any).localStorage.getItem('vortex_persisted_state_v5');
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          set((state) => ({
-            projects: parsed.projects || state.projects,
-            threads: parsed.threads || state.threads,
-            messages: parsed.messages || state.messages,
-            userPreferences: parsed.userPreferences ? { ...state.userPreferences, ...parsed.userPreferences } : state.userPreferences,
-            studioProjects: parsed.studioProjects || state.studioProjects,
-            workflows: parsed.workflows || state.workflows
-          }));
-        }
+      const raw = await AsyncStorage.getItem('vortex_persisted_state_v5');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        set((state) => ({
+          projects: parsed.projects || state.projects,
+          threads: parsed.threads || state.threads,
+          messages: parsed.messages || state.messages,
+          userPreferences: parsed.userPreferences ? { ...state.userPreferences, ...parsed.userPreferences } : state.userPreferences,
+          studioProjects: parsed.studioProjects || state.studioProjects,
+          workflows: parsed.workflows || state.workflows,
+          macros: parsed.macros || state.macros,
+          orbEnabled: parsed.orbEnabled ?? state.orbEnabled,
+          orbStealthMode: parsed.orbStealthMode ?? state.orbStealthMode,
+          wakewordEnabled: parsed.wakewordEnabled ?? state.wakewordEnabled
+        }));
       }
     } catch (error) {
       console.error(error);
@@ -619,7 +725,8 @@ export const useVortexStore = create<ExtendedVortexState>((set, get) => ({
         activeStudioProjectId: null,
         workflows: [],
         activeWorkflowId: null,
-        diagnosticsLogs: []
+        diagnosticsLogs: [],
+        macros: []
       });
     } catch (error) {
       console.error(error);

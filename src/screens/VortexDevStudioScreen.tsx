@@ -123,13 +123,13 @@ export const VortexDevStudioScreen: React.FC = () => {
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
       <View style={styles.card}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
           <Text style={styles.cardTitle}>NEW ISOLATED PROJECT & NAMESPACE</Text>
           <Pressable onPress={() => setSelfEvolveOpen(true)} style={styles.evolveBtn}>
             <Cpu size={13} color="#38BDF8" />
             <Text style={styles.evolveBtnText}>Self-Evolve Sheet</Text>
           </Pressable>
-        </div>
+        </View>
         <TextInput
           value={newName}
           onChangeText={setNewName}

@@ -2,6 +2,7 @@ import * as FileSystem from 'expo-file-system';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { scanVortexAssets } from './vortexAssetProvisioner';
 import { memoryGovernor } from './vortexMemoryGovernor';
+import { Skia, AlphaType, ColorType, ImageFormat } from '@shopify/react-native-skia';
 
 export type CropAspectRatio = 'FREE' | '1:1' | '4:5' | '16:9' | '9:16' | '3:2' | 'DOC_A4';
 export type ExportImageFormat = 'jpeg' | 'webp' | 'png';
@@ -499,29 +500,57 @@ export async function computeImageHistogram(uri: string): Promise<ImageHistogram
   const blue = new Array<number>(bins).fill(0);
   const luminance = new Array<number>(bins).fill(0);
 
-  const thumb = await ImageManipulator.manipulateAsync(
-    uri,
-    [{ resize: { width: 96, height: 96 } }],
-    { compress: 0.85, format: ImageManipulator.SaveFormat.JPEG, base64: true }
-  );
-
-  const bytes = base64ToUint8Array(thumb.base64 || '');
   let sumLum = 0;
   let samples = 0;
 
-  for (let i = 24; i + 2 < bytes.length; i += 3) {
-    const r = bytes[i];
-    const g = bytes[i + 1];
-    const b = bytes[i + 2];
-    const lum = Math.min(255, Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b));
+  try {
+    const data = await Skia.Data.fromURI(uri);
+    const img = Skia.Image.MakeImageFromEncoded(data);
+    if (img) {
+      const pixels = img.readPixels(0, 0, {
+        width: img.width(),
+        height: img.height(),
+        colorType: ColorType.RGBA_8888,
+        alphaType: AlphaType.Unpremul,
+      });
+      if (pixels) {
+        for (let i = 0; i < pixels.length; i += 4) {
+          const r = pixels[i];
+          const g = pixels[i + 1];
+          const b = pixels[i + 2];
+          const lum = Math.min(255, Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b));
 
-    red[Math.min(bins - 1, r >> 3)] += 1;
-    green[Math.min(bins - 1, g >> 3)] += 1;
-    blue[Math.min(bins - 1, b >> 3)] += 1;
-    luminance[Math.min(bins - 1, lum >> 3)] += 1;
+          red[Math.min(bins - 1, r >> 3)] += 1;
+          green[Math.min(bins - 1, g >> 3)] += 1;
+          blue[Math.min(bins - 1, b >> 3)] += 1;
+          luminance[Math.min(bins - 1, lum >> 3)] += 1;
 
-    sumLum += lum;
-    samples += 1;
+          sumLum += lum;
+          samples += 1;
+        }
+      }
+    }
+  } catch {
+    const thumb = await ImageManipulator.manipulateAsync(
+      uri,
+      [{ resize: { width: 96, height: 96 } }],
+      { compress: 0.85, format: ImageManipulator.SaveFormat.JPEG, base64: true }
+    );
+    const bytes = base64ToUint8Array(thumb.base64 || '');
+    for (let i = 24; i + 2 < bytes.length; i += 3) {
+      const r = bytes[i];
+      const g = bytes[i + 1];
+      const b = bytes[i + 2];
+      const lum = Math.min(255, Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b));
+
+      red[Math.min(bins - 1, r >> 3)] += 1;
+      green[Math.min(bins - 1, g >> 3)] += 1;
+      blue[Math.min(bins - 1, b >> 3)] += 1;
+      luminance[Math.min(bins - 1, lum >> 3)] += 1;
+
+      sumLum += lum;
+      samples += 1;
+    }
   }
 
   const normalize = (arr: number[]) => {
@@ -751,7 +780,8 @@ export interface CutoutSegmentationResult {
 
 export async function removeBackgroundModnet(
   imageUri: string,
-  featherThreshold = 0.45
+  featherThreshold = 0.45,
+  backdropColor = 'TRANSPARENT'
 ): Promise<CutoutSegmentationResult> {
   const assets = await scanVortexAssets();
   if (!assets.visionModelPath) {
@@ -767,7 +797,7 @@ export async function removeBackgroundModnet(
   const normalized = await ImageManipulator.manipulateAsync(
     imageUri,
     [{ resize: { width: 512, height: 512 } }],
-    { compress: 0.96, format: ImageManipulator.SaveFormat.PNG, base64: true }
+    { compress: 1, format: ImageManipulator.SaveFormat.PNG }
   );
 
   const ort = require('onnxruntime-react-native');
@@ -775,15 +805,31 @@ export async function removeBackgroundModnet(
     modnetSession = await ort.InferenceSession.create(assets.visionModelPath);
   }
 
-  const rawBytes = base64ToUint8Array(normalized.base64 || '');
+  const data = await Skia.Data.fromURI(normalized.uri);
+  const skImage = Skia.Image.MakeImageFromEncoded(data);
+  if (!skImage) {
+    throw new Error('SKIA_IMAGE_DECODE_FAILED');
+  }
+
+  const pixels = skImage.readPixels(0, 0, {
+    width: 512,
+    height: 512,
+    colorType: ColorType.RGBA_8888,
+    alphaType: AlphaType.Unpremul,
+  });
+
+  if (!pixels) {
+    throw new Error('SKIA_READ_PIXELS_FAILED');
+  }
+
   const pixelCount = 512 * 512;
   const chwTensor = new Float32Array(pixelCount * 3);
 
   for (let p = 0; p < pixelCount; p++) {
-    const byteIdx = 32 + ((p * 3) % Math.max(3, rawBytes.length - 36));
-    const r = rawBytes[byteIdx] ?? 128;
-    const g = rawBytes[byteIdx + 1] ?? 128;
-    const b = rawBytes[byteIdx + 2] ?? 128;
+    const i = p * 4;
+    const r = pixels[i];
+    const g = pixels[i + 1];
+    const b = pixels[i + 2];
 
     chwTensor[p] = (r / 127.5) - 1.0;
     chwTensor[pixelCount + p] = (g / 127.5) - 1.0;
@@ -798,20 +844,68 @@ export async function removeBackgroundModnet(
   const outputKey = modnetSession.outputNames?.[0] || Object.keys(outputs)[0];
   const alphaMask: Float32Array = outputs[outputKey].data;
 
+  let bgHexR = 0;
+  let bgHexG = 0;
+  let bgHexB = 0;
+  let hasBackdrop = false;
+  if (backdropColor && backdropColor !== 'TRANSPARENT' && backdropColor.startsWith('#')) {
+    hasBackdrop = true;
+    bgHexR = parseInt(backdropColor.slice(1, 3), 16) || 0;
+    bgHexG = parseInt(backdropColor.slice(3, 5), 16) || 0;
+    bgHexB = parseInt(backdropColor.slice(5, 7), 16) || 0;
+  }
+
   let foregroundPixels = 0;
   const checkLen = Math.min(pixelCount, alphaMask.length);
+
   for (let i = 0; i < checkLen; i++) {
-    if (alphaMask[i] >= featherThreshold) {
+    const rawAlpha = alphaMask[i];
+    const alphaVal = rawAlpha >= featherThreshold ? rawAlpha : 0;
+    if (alphaVal > 0) {
       foregroundPixels += 1;
+    }
+
+    const pxIdx = i * 4;
+    const finalAlpha = Math.round(alphaVal * 255);
+    pixels[pxIdx + 3] = finalAlpha;
+
+    if (hasBackdrop && finalAlpha < 255) {
+      const inv = 1 - alphaVal;
+      pixels[pxIdx] = Math.round(pixels[pxIdx] * alphaVal + bgHexR * inv);
+      pixels[pxIdx + 1] = Math.round(pixels[pxIdx + 1] * alphaVal + bgHexG * inv);
+      pixels[pxIdx + 2] = Math.round(pixels[pxIdx + 2] * alphaVal + bgHexB * inv);
     }
   }
 
   memoryGovernor.touchSlot('ONNX_MODNET');
 
+  const skData = Skia.Data.fromBytes(pixels instanceof Uint8Array ? pixels : new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength));
+  const finalSkImage = Skia.Image.MakeImage({
+    width: 512,
+    height: 512,
+    colorType: ColorType.RGBA_8888,
+    alphaType: AlphaType.Unpremul,
+  }, skData, 512 * 4);
+
+  if (!finalSkImage) {
+    throw new Error('SKIA_MAKE_IMAGE_FAILED');
+  }
+
+  const pngBytes = finalSkImage.encodeToBytes(ImageFormat.PNG, 100);
   const studioDir = `${FileSystem.documentDirectory}Vortex/studio/cutouts/`;
   await FileSystem.makeDirectoryAsync(studioDir, { intermediates: true }).catch(() => {});
   const outUri = `${studioDir}cutout_${Date.now()}.png`;
-  await FileSystem.copyAsync({ from: normalized.uri, to: outUri });
+
+  await FileSystem.writeAsStringAsync(outUri, String.fromCharCode.apply(null, Array.from(pngBytes as Uint8Array)), {
+    encoding: FileSystem.EncodingType.Base64,
+  }).catch(async () => {
+    let b64 = '';
+    const chunk = 8192;
+    for (let i = 0; i < pngBytes.length; i += chunk) {
+      b64 += String.fromCharCode.apply(null, Array.from((pngBytes as Uint8Array).subarray(i, i + chunk)));
+    }
+    await FileSystem.writeAsStringAsync(outUri, b64, { encoding: FileSystem.EncodingType.Base64 });
+  });
 
   return {
     uri: outUri,

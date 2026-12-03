@@ -8,9 +8,13 @@ import com.facebook.react.jstasks.HeadlessJsTaskConfig
 class VortexHeadlessTaskService : HeadlessJsTaskService() {
     override fun getTaskConfig(intent: Intent?): HeadlessJsTaskConfig? {
         val extras = intent?.extras ?: return null
+        val bundle = Arguments.fromBundle(extras).toBundle()
+        bundle.putString("macroId", extras.getString("macroId"))
+        bundle.putString("macroName", extras.getString("macroName"))
+        bundle.putString("payload", extras.getString("payload"))
         return HeadlessJsTaskConfig(
             "VortexMacroHeadlessTask",
-            Arguments.fromBundle(extras),
+            bundle,
             30000L,
             true
         )

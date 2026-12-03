@@ -1,4 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
+import * as FileSystem from 'expo-file-system';
 import { scanVortexAssets } from './vortexAssetProvisioner';
 import { memoryGovernor } from './vortexMemoryGovernor';
 
@@ -364,8 +365,17 @@ export async function generateVortexImage(prompt: string, modelOverride?: string
         });
         if (res.ok) {
           const data = await res.json();
-          const imgUrl = data?.candidates?.[0]?.content?.parts?.[0]?.fileData?.fileUri;
-          if (imgUrl) return imgUrl;
+          const part = data?.candidates?.[0]?.content?.parts?.[0];
+          const inlineBase64 = part?.inlineData?.data;
+          if (inlineBase64) {
+            const cacheUri = `${FileSystem.cacheDirectory}vortex_img_${Date.now()}.png`;
+            await FileSystem.writeAsStringAsync(cacheUri, inlineBase64, { encoding: FileSystem.EncodingType.Base64 });
+            return cacheUri;
+          }
+          const fileUri = part?.fileData?.fileUri;
+          if (fileUri) {
+            return fileUri;
+          }
         }
       } catch {}
     }

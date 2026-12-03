@@ -39,6 +39,7 @@ import Svg, {
   Rect,
   Text as SvgText,
 } from 'react-native-svg';
+import { useVortexStore } from '../store/useVortexStore';
 import {
   BatchCompressionItem,
   BinaryImageMetadata,
@@ -135,6 +136,8 @@ export const VortexAiStudioScreen: React.FC = () => {
 
   const [newLayerText, setNewLayerText] = useState('VORTEX STUDIO');
   const [newLayerColor, setNewLayerColor] = useState('#38BDF8');
+  const loadedFontFamilies = useVortexStore((s) => s.loadedFontFamilies);
+  const [selectedFontFamily, setSelectedFontFamily] = useState(loadedFontFamilies[0] || 'SpaceGrotesk');
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
 
   const [cutoutFeather, setCutoutFeather] = useState(0.45);
@@ -287,7 +290,7 @@ export const VortexAiStudioScreen: React.FC = () => {
     const layer: TextWatermarkLayer = {
       id: `lyr_${Date.now()}`,
       text: newLayerText.trim(),
-      fontFamily: 'SpaceGrotesk',
+      fontFamily: selectedFontFamily || loadedFontFamilies[0] || 'SpaceGrotesk',
       color: newLayerColor,
       strokeColor: '#000000',
       fontSize: 22,
@@ -328,7 +331,7 @@ export const VortexAiStudioScreen: React.FC = () => {
     if (!workingUri) return;
     setBusyLabel('Running MODNet ONNX segmentation...');
     try {
-      const res = await removeBackgroundModnet(workingUri, cutoutFeather);
+      const res = await removeBackgroundModnet(workingUri, cutoutFeather, editState.backdropColor);
       setWorkingUri(res.uri);
       setCutoutCoverage(res.foregroundCoveragePct);
       setStatusBanner(
@@ -532,6 +535,7 @@ export const VortexAiStudioScreen: React.FC = () => {
                       stroke={lyr.strokeColor}
                       strokeWidth={1.2}
                       fontSize={lyr.fontSize}
+                      fontFamily={lyr.fontFamily}
                       fontWeight="bold"
                       textAnchor="middle"
                       opacity={lyr.opacity}
@@ -782,6 +786,25 @@ export const VortexAiStudioScreen: React.FC = () => {
             placeholderTextColor="#64748B"
             style={styles.textInput}
           />
+
+          <Text style={styles.microLabel}>SCANNED FONTS ({loadedFontFamilies.length})</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            {loadedFontFamilies.map((fam) => {
+              const selected = selectedFontFamily === fam;
+              return (
+                <Pressable
+                  key={fam}
+                  onPress={() => setSelectedFontFamily(fam)}
+                  style={[styles.choiceChip, selected && styles.choiceChipActive, { marginRight: 6 }]}
+                >
+                  <Text style={[styles.choiceChipText, selected && { color: '#000000' }, { fontFamily: fam }]}>
+                    {fam}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
           <View style={styles.chipWrap}>
             {LAYER_COLORS.map((hex) => (
               <Pressable
@@ -820,8 +843,8 @@ export const VortexAiStudioScreen: React.FC = () => {
           {editState.layers.map((l) => (
             <View key={l.id} style={styles.layerListRow}>
               <Pressable onPress={() => setSelectedLayerId(l.id)} style={{ flex: 1 }}>
-                <Text style={[styles.layerItemText, { color: l.color }]}>
-                  {l.text} ({l.fontSize}px)
+                <Text style={[styles.layerItemText, { color: l.color, fontFamily: l.fontFamily }]}>
+                  {l.text} ({l.fontSize}px - {l.fontFamily})
                 </Text>
               </Pressable>
               <Pressable onPress={() => handleDeleteLayer(l.id)}>

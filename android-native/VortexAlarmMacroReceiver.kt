@@ -9,6 +9,9 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import com.facebook.react.HeadlessJsTaskService
+import com.facebook.react.ReactApplication
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.modules.core.DeviceEventManagerModule
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -51,8 +54,8 @@ class VortexAlarmMacroReceiver : BroadcastReceiver() {
             val repeatCount = intent.getIntExtra("repeatCount", 0)
 
             val eventData = JSONObject().apply {
-                put("macroName", macroName)
                 put("macroId", macroId)
+                put("macroName", macroName)
                 put("payload", payload)
                 put("repeatCount", repeatCount)
                 put("receivedTimestamp", System.currentTimeMillis())
@@ -61,7 +64,25 @@ class VortexAlarmMacroReceiver : BroadcastReceiver() {
 
             persistMacroEventToInternalStorage(context, macroId, eventData)
 
+            try {
+                val reactApp = context.applicationContext as? ReactApplication
+                val reactContext = reactApp?.reactNativeHost?.reactInstanceManager?.currentReactContext
+                if (reactContext != null && reactContext.hasActiveCatalystInstance()) {
+                    val map = Arguments.createMap().apply {
+                        putString("macroId", macroId)
+                        putString("macroName", macroName)
+                        putString("payload", payload)
+                    }
+                    reactContext
+                        .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                        .emit("VORTEX_MACRO_TRIGGERED", map)
+                }
+            } catch (_: Exception) {}
+
             val serviceIntent = Intent(context, VortexHeadlessTaskService::class.java).apply {
+                putExtra("macroId", macroId)
+                putExtra("macroName", macroName)
+                putExtra("payload", payload)
                 putExtra("taskKey", "VortexMacroTask")
                 putExtra("taskData", eventData.toString())
                 putExtra("wakeLockTag", wakeLockTag)

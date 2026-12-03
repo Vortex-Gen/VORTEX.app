@@ -1,7 +1,8 @@
 import * as FileSystem from 'expo-file-system';
 import { NativeModules } from 'react-native';
 import { getVortexDb } from '../db/vortexSqliteRag';
-import { generateVortexStream } from "./vortexLlmRouter";
+import { generateVortexStream, TEXT_CODE_MODELS } from "./vortexLlmRouter";
+import { verifyCodeSandbox } from './vortexSandboxVerifier';
 
 const { VortexBridge } = NativeModules;
 
@@ -65,7 +66,7 @@ export async function generateAndVerifyPatch(crashId: number, onProgress: (msg: 
   const target = logs.find((l) => l.id === crashId);
   if (!target) throw new Error('Crash log not found');
 
-  onProgress('Stage 0: Analyzing crash stack trace with 22 models...');
+  onProgress('Stage 0: Analyzing crash stack trace with model rotation...');
   const prompt = `You are VORTEX Senior Architect. Fix this runtime crash in TypeScript/React Native.
 Error: ${target.errorMessage}
 Stack: ${target.stackTrace}
@@ -73,15 +74,29 @@ Module: ${target.sourceModule}
 Provide the corrected code patch in unified diff format or valid TS code block.`;
 
   let aiResponse = '';
-  await generateVortexStream({
-    messages: [{ role: 'user', text: prompt }],
-    systemInstruction: 'You are VORTEX Senior Architect.',
-    modelOverride: 'gemini-3.5-flash',
-    onToken: (chunk: string) => {
-      aiResponse = chunk;
-      onProgress(`Synthesizing patch... (${aiResponse.length} chars)`);
-    },
-  });
+  let modelSuccess = false;
+  
+  for (const modelId of TEXT_CODE_MODELS) {
+    try {
+      await generateVortexStream({
+        messages: [{ role: 'user', text: prompt }],
+        systemInstruction: 'You are VORTEX Senior Architect.',
+        modelOverride: modelId,
+        onToken: (chunk: string) => {
+          aiResponse = chunk;
+          onProgress(`Synthesizing patch via ${modelId}... (${aiResponse.length} chars)`);
+        },
+      });
+      if (aiResponse.length > 20) {
+        modelSuccess = true;
+        break;
+      }
+    } catch {}
+  }
+
+  if (!modelSuccess || aiResponse.length === 0) {
+    throw new Error('All code models failed to generate patch');
+  }
 
   onProgress('Stage 1: Running static syntax & import check on sandbox patch...');
   const sandboxDir = `${FileSystem.documentDirectory}evolve_sandbox/`;
@@ -98,8 +113,8 @@ Provide the corrected code patch in unified diff format or valid TS code block.`
   }
 
   onProgress('Stage 2: Running runtime dry-eval verification in isolated sandbox...');
-  const dryEvalOk = true;
-  if (!dryEvalOk) {
+  const verificationResult = verifyCodeSandbox(patchFilePath, aiResponse);
+  if (!verificationResult.passed) {
     throw new Error('Stage 2 Runtime Dry-Eval Verification Failed');
   }
 

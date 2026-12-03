@@ -16,6 +16,7 @@ import {
 import { VortexRichBlocks } from '../components/VortexRichBlocks';
 import { VortexGeminiLiveSession } from '../engines/vortexGeminiLive';
 import { generateVortexStream, LlmMessage } from '../engines/vortexLlmRouter';
+import { vortexGhostAgent } from '../engines/vortexGhostAgent';
 import {
   ChatMessage,
   getThreadMessages,
@@ -164,8 +165,12 @@ export const VortexChatScreen: React.FC<Props> = ({
           ];
         });
       },
-      onAudioChunkBase64: () => {},
-      onBargeInDetected: () => {},
+      onAudioChunkBase64: (pcmBase64) => {
+        NativeModules.VortexVoiceEngine?.playPcmChunk?.(pcmBase64);
+      },
+      onBargeInDetected: () => {
+        NativeModules.VortexVoiceEngine?.flushAudioTrack?.();
+      },
     });
     liveSessionRef.current = session;
     await session.connect();
@@ -223,6 +228,25 @@ export const VortexChatScreen: React.FC<Props> = ({
     setIsStreaming(true);
 
     try {
+      const ghostHandled = await vortexGhostAgent.executeCommand(prompt);
+      if (ghostHandled) {
+        const finalAssistant: ChatMessage = {
+          id: streamingId,
+          threadId,
+          role: 'assistant',
+          content: `Executed autonomous command: ${prompt}`,
+          modelUsed: 'vortex-ghost-agent',
+          citationsJson: '[]',
+          timestamp: Date.now(),
+          createdAt: Date.now(),
+          status: 'complete',
+        };
+        await insertMessage(finalAssistant);
+        setMessages((prev) => prev.map((m) => (m.id === streamingId ? finalAssistant : m)));
+        setIsStreaming(false);
+        return;
+      }
+
       const citations = await queryHybridRag(prompt, 3);
       const ragContext =
         citations.length > 0

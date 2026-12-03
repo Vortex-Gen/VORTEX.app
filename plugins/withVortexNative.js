@@ -251,9 +251,11 @@ const withVortexNativeSync = (config) => {
       const srcDir = path.join(root, 'android-native');
       const destDir = path.join(root, 'android', 'app', 'src', 'main', 'java', 'com', 'vortex', 'app');
       const xmlDir = path.join(root, 'android', 'app', 'src', 'main', 'res', 'xml');
+      const drawableDir = path.join(root, 'android', 'app', 'src', 'main', 'res', 'drawable');
 
       fs.mkdirSync(destDir, { recursive: true });
       fs.mkdirSync(xmlDir, { recursive: true });
+      fs.mkdirSync(drawableDir, { recursive: true });
 
       if (fs.existsSync(srcDir)) {
         for (const file of fs.readdirSync(srcDir)) {
@@ -262,6 +264,19 @@ const withVortexNativeSync = (config) => {
           }
         }
       }
+
+      const drawableXml = `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <path
+      android:fillColor="#FFFFFF"
+      android:pathData="M12,2L2,19h20L12,2zM12,6l6,11H6L12,6z"/>
+</vector>
+`;
+      fs.writeFileSync(path.join(drawableDir, 'ic_vortex_tile.xml'), drawableXml, 'utf8');
 
       const xmlContent = `<?xml version="1.0" encoding="utf-8"?>
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
@@ -324,10 +339,20 @@ const withVortexMainApp = (config) => {
   return withMainApplication(config, (cfg) => {
     let src = cfg.modResults.contents;
     if (!src.includes("VortexBridgePackage")) {
-      src = src.replace(
-        /PackageList\(this\)\.packages\.apply\s*\{/,
-        "PackageList(this).packages.apply {\n              add(VortexBridgePackage())"
-      );
+      if (src.includes("PackageList(this).packages.apply {")) {
+        src = src.replace(
+          /PackageList\(this\)\.packages\.apply\s*\{/,
+          "PackageList(this).packages.apply {\n              add(VortexBridgePackage())"
+        );
+      } else if (src.includes("val packages = PackageList(this).packages")) {
+        src = src.replace(
+          /val packages = PackageList\(this\)\.packages/,
+          "val packages = PackageList(this).packages\n        packages.add(VortexBridgePackage())"
+        );
+      }
+      if (!src.includes("import com.vortex.app.VortexBridgePackage")) {
+        src = "import com.vortex.app.VortexBridgePackage\n" + src;
+      }
     }
     cfg.modResults.contents = src;
     return cfg;

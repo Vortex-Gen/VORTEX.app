@@ -1,7 +1,7 @@
 import * as Font from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useState } from 'react';
-import { DeviceEventEmitter, NativeModules, StyleSheet, Text, View } from 'react-native';
+import { DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform, StyleSheet, Text, View } from 'react-native';
 import { VortexNavigationShell, WorkspaceId } from './src/components/VortexNavigationShell';
 import { scanVortexAssets } from './src/engines/vortexAssetProvisioner';
 import {
@@ -13,6 +13,8 @@ import { generateVortexStream } from './src/engines/vortexLlmRouter';
 import { memoryGovernor } from './src/engines/vortexMemoryGovernor';
 import { ChatThread, getVortexDb, listThreads, upsertThread } from './src/db/vortexSqliteRag';
 import { startNativeWakewordDaemon } from './src/engines/vortexVoiceWakeword';
+import { useVortexStore } from './src/store/useVortexStore';
+import { vortexMacroScheduler } from './src/engines/vortexMacroScheduler';
 import { VortexAiStudioScreen } from './src/screens/VortexAiStudioScreen';
 import { VortexChatScreen } from './src/screens/VortexChatScreen';
 import { VortexDevStudioScreen } from './src/screens/VortexDevStudioScreen';
@@ -30,6 +32,8 @@ export default function App() {
   const [uiFont, setUiFont] = useState<string | undefined>(undefined);
   const [monoFont, setMonoFont] = useState<string | undefined>(undefined);
   const [bootError, setBootError] = useState<string | null>(null);
+
+  const setLoadedFontFamilies = useVortexStore((s) => s.setLoadedFontFamilies);
 
   const refreshThreads = useCallback(async () => {
     const list = await listThreads();
@@ -53,6 +57,7 @@ export default function App() {
 
   useEffect(() => {
     let mounted = true;
+    vortexMacroScheduler.start();
 
     (async () => {
       try {
@@ -61,19 +66,20 @@ export default function App() {
         await refreshThreads();
 
         const assets = await scanVortexAssets();
-        const fontKeys = Object.keys(assets.fonts);
-        if (fontKeys.length > 0) {
-          const loadMap: Record<string, string> = {};
-          for (const k of fontKeys) {
-            loadMap[k] = assets.fonts[k];
+        if (mounted && assets.loadedFontFamilies) {
+          setLoadedFontFamilies(assets.loadedFontFamilies);
+          const sansMatch = assets.loadedFontFamilies.find((f) => /inter|space|grotesk|roboto|sans|aero/i.test(f)) || assets.loadedFontFamilies[0];
+          const monoMatch = assets.loadedFontFamilies.find((f) => /mono|code|jetbrains|fira|consolas/i.test(f)) || assets.loadedFontFamilies[0];
+          if (sansMatch) setUiFont(sansMatch);
+          if (monoMatch) setMonoFont(monoMatch);
+        }
+
+        if (Platform.OS === 'android') {
+          const perms = [PermissionsAndroid.PERMISSIONS.RECORD_AUDIO];
+          if (Platform.Version >= 33 && PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) {
+            perms.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
           }
-          await Font.loadAsync(loadMap).catch(() => {});
-          if (mounted) {
-            if (loadMap.SpaceGrotesk) setUiFont('SpaceGrotesk');
-            else if (loadMap.Inter) setUiFont('Inter');
-            if (loadMap.JetBrainsMono) setMonoFont('JetBrainsMono');
-            else if (loadMap.FiraCode) setMonoFont('FiraCode');
-          }
+          await PermissionsAndroid.requestMultiple(perms);
         }
 
         await startNativeWakewordDaemon(
@@ -97,21 +103,46 @@ export default function App() {
     const overlaySub = DeviceEventEmitter.addListener(
       'onOverlayAction',
       async (evt: { action?: string; payload?: string }) => {
-        if (!evt?.action || !evt?.payload) return;
-        const prompt =
-          evt.action === 'READ_SCREEN'
-            ? `Summarize and extract key actions from this screen UI JSON:\n${evt.payload.slice(0, 3500)}`
-            : evt.action === 'DOUBT_LENS'
-            ? `Solve any question or error visible in this screen UI JSON:\n${evt.payload.slice(0, 3500)}`
-            : evt.payload;
+        if (!evt?.action) return;
+        const act = evt.action.toUpperCase();
+        if (act === 'OPTIMIZE_RAM') {
+          try {
+            await NativeModules.VortexBridge?.runTurboSweep?.();
+            memoryGovernor.releaseAllHeavyModels();
+          } catch {}
+          return;
+        }
+        if (act === 'TOGGLE_TORCH') {
+          try {
+            const curState = (globalThis as any)._vortexTorchState || false;
+            const nextState = !curState;
+            (globalThis as any)._vortexTorchState = nextState;
+            await NativeModules.VortexBridge?.toggleTorch?.(nextState);
+          } catch {}
+          return;
+        }
+        if (act === 'TOGGLE_WIFI') {
+          try {
+            await NativeModules.VortexBridge?.openDeviceSettingsCategory?.('wifi');
+          } catch {}
+          return;
+        }
+        if (act === 'SUBMIT_QUERY' || act === 'READ_SCREEN' || act === 'DOUBT_LENS') {
+          const prompt =
+            act === 'READ_SCREEN'
+              ? `Summarize and extract key actions from this screen UI JSON:\n${(evt.payload || '').slice(0, 3500)}`
+              : act === 'DOUBT_LENS'
+              ? `Solve any question or error visible in this screen UI JSON:\n${(evt.payload || '').slice(0, 3500)}`
+              : (evt.payload || '');
 
-        const res = await generateVortexStream({
-          messages: [{ role: 'user', text: prompt }],
-          onToken: (acc) => {
-            NativeModules.VortexBridge?.updateAssistantOverlay?.(acc, 'STREAMING');
-          },
-        });
-        NativeModules.VortexBridge?.updateAssistantOverlay?.(res.text, 'DONE');
+          const res = await generateVortexStream({
+            messages: [{ role: 'user', text: prompt }],
+            onToken: (acc) => {
+              NativeModules.VortexBridge?.updateAssistantOverlay?.(acc, 'STREAMING');
+            },
+          });
+          NativeModules.VortexBridge?.updateAssistantOverlay?.(res.text, 'DONE');
+        }
       }
     );
 
@@ -128,11 +159,12 @@ export default function App() {
 
     return () => {
       mounted = false;
+      vortexMacroScheduler.stop();
       overlaySub.remove();
       stopRadar();
       clearInterval(ramTimer);
     };
-  }, [refreshThreads]);
+  }, [refreshThreads, setLoadedFontFamilies]);
 
   const handleCycleProfile = async () => {
     const nextIdx = (PROFILE_ORDER.indexOf(profileMode) + 1) % PROFILE_ORDER.length;

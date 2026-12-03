@@ -68,11 +68,18 @@ class VortexAccessibilityService : AccessibilityService() {
         val dm = resources.displayMetrics
         val nodesArray = JSONArray()
         traverseNode(root, nodesArray, 0, dm.widthPixels.coerceAtLeast(1), dm.heightPixels.coerceAtLeast(1))
+        var seqId = 1
+        val indexedNodes = JSONArray()
+        for (i in 0 until nodesArray.length()) {
+            val n = nodesArray.getJSONObject(i)
+            n.put("tag", seqId++)
+            indexedNodes.put(n)
+        }
         val result = JSONObject().apply {
             put("packageName", root.packageName?.toString() ?: "")
             put("screenWidth", dm.widthPixels)
             put("screenHeight", dm.heightPixels)
-            put("nodes", nodesArray)
+            put("nodes", indexedNodes)
         }
         return result.toString()
     }
@@ -93,14 +100,16 @@ class VortexAccessibilityService : AccessibilityService() {
             node.getBoundsInScreen(rect)
             if (rect.width() > 0 && rect.height() > 0) {
                 val obj = JSONObject().apply {
-                    put("id", viewId)
-                    put("cls", node.className?.toString()?.substringAfterLast('.') ?: "")
-                    put("txt", text)
+                    put("viewId", viewId)
+                    put("className", node.className?.toString() ?: "")
+                    put("text", text)
                     put("desc", desc)
                     put("clickable", node.isClickable)
                     put("editable", node.isEditable)
-                    put("normX", rect.centerX().toDouble() / screenW)
-                    put("normY", rect.centerY().toDouble() / screenH)
+                    put("centerX", rect.centerX())
+                    put("centerY", rect.centerY())
+                    val bounds = JSONArray().put(rect.left).put(rect.top).put(rect.right).put(rect.bottom)
+                    put("bounds", bounds)
                 }
                 out.put(obj)
             }
@@ -185,8 +194,8 @@ class VortexAccessibilityService : AccessibilityService() {
     fun findAndTapByAnchorOrCoords(viewId: String, textAnchor: String, normX: Float, normY: Float): Boolean {
         val root = rootInActiveWindow ?: return dispatchBezierTap(normX * resources.displayMetrics.widthPixels, normY * resources.displayMetrics.heightPixels)
         val dm = resources.displayMetrics
-        val foundNode = if (viewId.isNotBlank()) findNodeByViewId(root, viewId) else null
-            ?: if (textAnchor.isNotBlank()) findNodeByText(root, textAnchor) else null
+        val foundNode = (if (viewId.isNotBlank()) findNodeByViewId(root, viewId) else null)
+            ?: (if (textAnchor.isNotBlank()) findNodeByText(root, textAnchor) else null)
 
         if (foundNode != null) {
             val rect = Rect()
@@ -242,11 +251,16 @@ class VortexAccessibilityService : AccessibilityService() {
                     android.os.PowerManager.ON_AFTER_RELEASE,
             "VORTEX::WakeLock"
         )
-        wl.acquire(3000L)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val km = getSystemService(Context.KEYGUARD_SERVICE) as android.os.KeyguardManager
-            km.requestDismissKeyguard(null, null)
-        }
+        try {
+            wl.acquire(3000L)
+        } catch (_: Exception) {}
+        try {
+            val activity = VortexFloatingService.activeActivityInstance
+            if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val km = getSystemService(Context.KEYGUARD_SERVICE) as android.os.KeyguardManager
+                km.requestDismissKeyguard(activity, null)
+            }
+        } catch (_: Exception) {}
     }
 
     fun showFloatingHudCard(text: String) {

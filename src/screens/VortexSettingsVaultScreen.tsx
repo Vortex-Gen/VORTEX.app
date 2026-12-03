@@ -1,8 +1,10 @@
 import * as SecureStore from 'expo-secure-store';
 import { CheckCircle2, Cpu, Download, Key, RefreshCw, Shield, Volume2 } from 'lucide-react-native';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   NativeModules,
+  PermissionsAndroid,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -14,6 +16,7 @@ import { scanVortexAssets, VortexAssetManifest } from '../engines/vortexAssetPro
 import { exportEncryptedBrainBackup } from '../engines/vortexBrainVault';
 import { getGeminiApiKeys, saveGeminiApiKeys } from '../engines/vortexLlmRouter';
 import { syncWithPcCompanion } from '../engines/vortexPcSync';
+import { useVortexStore } from '../store/useVortexStore';
 import {
   ELEVENLABS_VOICES,
   ElevenLabsConfig,
@@ -37,18 +40,25 @@ export const VortexSettingsVaultScreen: React.FC = () => {
   const [assets, setAssets] = useState<VortexAssetManifest | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
 
-  const loadAll = async () => {
+  const loadedFontFamilies = useVortexStore((s) => s.loadedFontFamilies);
+  const setLoadedFontFamilies = useVortexStore((s) => s.setLoadedFontFamilies);
+
+  const loadAll = useCallback(async () => {
     const gKeys = await getGeminiApiKeys();
     setGeminiKeysRaw(gKeys.join('\n'));
     setElSlots(await getElevenLabsSlots());
     setElCfg(await getElevenLabsConfig());
     setGithubPat((await SecureStore.getItemAsync('vortex_github_pat_v5')) || '');
-    setAssets(await scanVortexAssets());
-  };
+    const sc = await scanVortexAssets();
+    setAssets(sc);
+    if (sc.loadedFontFamilies) {
+      setLoadedFontFamilies(sc.loadedFontFamilies);
+    }
+  }, [setLoadedFontFamilies]);
 
   useEffect(() => {
     loadAll();
-  }, []);
+  }, [loadAll]);
 
   const handleSaveVault = async () => {
     const splitKeys = geminiKeysRaw.split(/\r?\n/).map((k) => k.trim()).filter(Boolean);
@@ -109,8 +119,17 @@ export const VortexSettingsVaultScreen: React.FC = () => {
               MODNet Vision: {assets.visionModelPath ? 'READY' : 'MISSING'}
             </Text>
             <Text style={styles.assetLine}>
-              Custom Fonts Loaded: {Object.keys(assets.fonts).length} files
+              Scanned Font Families: {loadedFontFamilies.length} total
             </Text>
+            {loadedFontFamilies.length > 0 ? (
+              <View style={{ marginTop: 4, gap: 2 }}>
+                {loadedFontFamilies.map((fam) => (
+                  <Text key={fam} style={{ color: '#38BDF8', fontSize: 11, fontFamily: fam }}>
+                    - {fam}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
           </View>
         ) : null}
       </View>
@@ -178,7 +197,16 @@ export const VortexSettingsVaultScreen: React.FC = () => {
             <Text style={styles.primaryBtnText}>Save Encrypted Vault</Text>
           </Pressable>
           <Pressable
-            onPress={() => speakVortexResponse('Vortex neural voice pool online.')}
+            onPress={async () => {
+              if (Platform.OS === 'android') {
+                const perms = [PermissionsAndroid.PERMISSIONS.RECORD_AUDIO];
+                if (Platform.Version >= 33 && PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) {
+                  perms.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+                }
+                await PermissionsAndroid.requestMultiple(perms);
+              }
+              speakVortexResponse('Vortex neural voice pool online.');
+            }}
             style={styles.secondaryBtn}
           >
             <Volume2 size={15} color="#38BDF8" />
@@ -219,7 +247,16 @@ export const VortexSettingsVaultScreen: React.FC = () => {
         </View>
         <View style={styles.row}>
           <Pressable
-            onPress={() => NativeModules.VortexBridge?.startFloatingOrb?.(false)}
+            onPress={async () => {
+              if (Platform.OS === 'android') {
+                const perms = [PermissionsAndroid.PERMISSIONS.RECORD_AUDIO];
+                if (Platform.Version >= 33 && PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) {
+                  perms.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+                }
+                await PermissionsAndroid.requestMultiple(perms);
+              }
+              NativeModules.VortexBridge?.startFloatingOrb?.(false);
+            }}
             style={styles.primaryBtn}
           >
             <Shield size={15} color="#000000" />

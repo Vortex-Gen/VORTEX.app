@@ -5,7 +5,7 @@ import { verifyCodeSandbox } from './vortexSandboxVerifier';
 import {
   getProjectAssets,
   getProjectFiles,
-  getProjectMemory,
+  getProjectKeyValueMap,
   getProjectTasks,
   listProjects,
   ProjectTask,
@@ -56,7 +56,7 @@ export async function compileMasterBlueprint(
   discoveryAnswers: string
 ): Promise<ProjectBlueprint> {
   await setProjectMemory(project.id, 'discovery_answers', discoveryAnswers);
-  const mem = await getProjectMemory(project.id);
+  const mem = await getProjectKeyValueMap(project.id);
 
   const sys = [
     'You are the Chief Architect Agent of VORTEX Dev Studio.',
@@ -70,7 +70,7 @@ export async function compileMasterBlueprint(
     messages: [
       {
         role: 'user',
-        text: `Project: ${project.name}\nStack: ${project.stack}\nIdea: ${mem?.initial_idea || ''}\nSpecs: ${discoveryAnswers}`,
+        text: `Project: ${project.name}\nStack: ${project.stack}\nIdea: ${mem.initial_idea || ''}\nSpecs: ${discoveryAnswers}`,
       },
     ],
     onToken: () => {},
@@ -172,8 +172,9 @@ export async function approveAndLaunchAutonomousBuild(
     await NativeModules.VortexBridge.enqueueDevWorker(projectId, JSON.stringify(tasks)).catch(() => {});
   }
 
-  const mem = await getProjectMemory(projectId);
-  for (let i = 0; i < tasks.length; i++) {
+  const mem = await getProjectKeyValueMap(projectId);
+  let i = 0;
+  while (i < tasks.length) {
     const task = tasks[i];
     tasks[i] = { ...task, status: 'ACTIVE' };
     await replaceProjectTasks(projectId, tasks);
@@ -183,6 +184,7 @@ export async function approveAndLaunchAutonomousBuild(
       await huntAndProvisionProjectAssets(project, blueprint);
       tasks[i] = { ...task, status: 'COMPLETED', outputLog: 'Assets provisioned locally' };
       await replaceProjectTasks(projectId, tasks);
+      i++;
       continue;
     }
 
@@ -194,7 +196,7 @@ export async function approveAndLaunchAutonomousBuild(
     const sys = [
       'You are the Lead Coder Agent of VORTEX Dev Studio.',
       `Write 100% complete, production-ready code for file: ${targetFile}.`,
-      'CRITICAL: ZERO code comments (no // or /* */).',
+      'CRITICAL: ZERO code comments (no // or ).',
       'If writing index.html, ensure it runs standalone inside a mobile WebView with touch controls and dark #000000 OLED styling.',
       'Output ONLY the raw file code without markdown fences.',
     ].join('\n');
@@ -204,7 +206,7 @@ export async function approveAndLaunchAutonomousBuild(
       messages: [
         {
           role: 'user',
-          text: `Project: ${project.name}\nIdea: ${mem?.initial_idea || ''}\nExisting Files: ${contextSummary}\nAssets: ${JSON.stringify(assets)}\nTask: ${task.title}`,
+          text: `Project: ${project.name}\nIdea: ${mem.initial_idea || ''}\nExisting Files: ${contextSummary}\nAssets: ${JSON.stringify(assets)}\nTask: ${task.title}`,
         },
       ],
       onToken: () => {},
@@ -231,6 +233,7 @@ export async function approveAndLaunchAutonomousBuild(
       outputLog: check.passed ? `Verified ${targetFile}` : check.errors.join(';'),
     };
     await replaceProjectTasks(projectId, tasks);
+    i++;
   }
 
   await upsertProject({ ...project, status: 'COMPLETED', updatedAt: Date.now() });

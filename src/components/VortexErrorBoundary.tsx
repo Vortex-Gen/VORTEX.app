@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { logCrashToBlackbox } from '../engines/vortexSelfEvolve';
 
 interface State {
   hasError: boolean;
@@ -11,6 +12,12 @@ export class VortexErrorBoundary extends React.Component<{ children: React.React
 
   static getDerivedStateFromError(error: Error): State {
     return { hasError: true, errorMsg: error?.message || 'Unexpected runtime fault' };
+  }
+
+  componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
+    try {
+      logCrashToBlackbox(error.message, error.stack || errorInfo.componentStack || '', 'VortexErrorBoundary');
+    } catch {}
   }
 
   render() {

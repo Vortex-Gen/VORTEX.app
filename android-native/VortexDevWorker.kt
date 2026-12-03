@@ -39,7 +39,8 @@ class VortexDevWorker(
         }
 
         val total = tasks.length().coerceAtLeast(1)
-        for (i in 0 until tasks.length()) {
+        var i = 0
+        while (i < tasks.length()) {
             if (isStopped) return Result.success()
 
             val telemetry = VortexMemoryArbiter.getSystemTelemetryMap(applicationContext)
@@ -63,6 +64,7 @@ class VortexDevWorker(
             setProgress(workDataOf("projectId" to projectId, "step" to i + 1, "total" to total, "taskId" to taskId))
             emitProgress(projectId, i + 1, total, "STEP_READY", taskId)
             delay(1200L)
+            i++
         }
 
         emitProgress(projectId, total, total, "QUEUE_COMPLETED", "")

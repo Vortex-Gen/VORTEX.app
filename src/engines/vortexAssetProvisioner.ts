@@ -1,4 +1,5 @@
 import * as FileSystem from 'expo-file-system';
+import * as Font from 'expo-font';
 import { NativeModules, Platform } from 'react-native';
 
 export interface VortexAssetManifest {
@@ -39,6 +40,7 @@ export interface VortexAssetManifest {
   visionModelPath: string | null;
   fontsDir: string;
   fonts: Record<string, string>;
+  loadedFontFamilies: string[];
 }
 
 const EXTERNAL_ROOT = 'file:///storage/emulated/0/Vortex/';
@@ -88,7 +90,12 @@ export async function scanVortexAssets(): Promise<VortexAssetManifest> {
   const ttsDir = `${modelDir}tts/`;
   const embeddingsDir = `${modelDir}embeddings/`;
   const visionDir = `${modelDir}vision/`;
-  const fontsDir = `${baseUri}assets/fonts/`;
+
+  const fontCandidateDirs = [
+    'file:///storage/emulated/0/Vortex/assets/fonts/',
+    'file:///storage/emulated/0/Vortex/fonts/',
+    `${FileSystem.documentDirectory || ''}Vortex/assets/fonts/`,
+  ];
 
   const modelEntries = await safeReadDir(modelDir);
   const ggufName = modelEntries.find((f) => f.toLowerCase().endsWith('.gguf')) || null;
@@ -137,14 +144,38 @@ export async function scanVortexAssets(): Promise<VortexAssetManifest> {
   const visEntries = await safeReadDir(visionDir);
   const visModel = visEntries.find((f) => f.endsWith('.onnx')) || null;
 
-  const fontEntries = await safeReadDir(fontsDir);
   const fonts: Record<string, string> = {};
-  for (const file of fontEntries) {
-    if (file.toLowerCase().endsWith('.ttf') || file.toLowerCase().endsWith('.otf')) {
-      const cleanKey = file.replace(/\.(ttf|otf)$/i, '').replace(/\[.*?\]/g, '').replace(/[^a-zA-Z0-9_-]/g, '');
-      fonts[cleanKey] = `${fontsDir}${file}`;
+  const seenFamilies = new Set<string>();
+  const fontMapToLoad: Record<string, string> = {};
+  let primaryFontsDirUsed = fontCandidateDirs[0];
+
+  for (const dirUri of fontCandidateDirs) {
+    const fontEntries = await safeReadDir(dirUri);
+    if (fontEntries.length > 0) {
+      primaryFontsDirUsed = dirUri;
+      for (const file of fontEntries) {
+        const lower = file.toLowerCase();
+        if (lower.endsWith('.ttf') || lower.endsWith('.otf')) {
+          const rawName = file.replace(/\.(ttf|otf)$/i, '');
+          const cleanKey = rawName.replace(/\[.*?\]/g, '').replace(/[^a-zA-Z0-9_-]/g, '');
+          if (cleanKey && !seenFamilies.has(cleanKey)) {
+            seenFamilies.add(cleanKey);
+            const fileUri = `${dirUri}${file}`;
+            fonts[cleanKey] = fileUri;
+            fontMapToLoad[cleanKey] = fileUri;
+          }
+        }
+      }
     }
   }
+
+  if (Object.keys(fontMapToLoad).length > 0) {
+    try {
+      await Font.loadAsync(fontMapToLoad);
+    } catch {}
+  }
+
+  const loadedFontFamilies = Array.from(seenFamilies);
 
   return {
     baseDir: stripFileScheme(baseUri),
@@ -182,7 +213,8 @@ export async function scanVortexAssets(): Promise<VortexAssetManifest> {
       ready: Boolean(embModel && embTokenizer),
     },
     visionModelPath: visModel ? stripFileScheme(`${visionDir}${visModel}`) : null,
-    fontsDir: stripFileScheme(fontsDir),
+    fontsDir: stripFileScheme(primaryFontsDirUsed),
     fonts,
+    loadedFontFamilies,
   };
 }
