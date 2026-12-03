@@ -144,19 +144,22 @@ export const VortexChatScreen: React.FC<Props> = ({
       onTranscriptDelta: (delta) => {
         setMessages((prev) => {
           const last = prev[prev.length - 1];
+          const now = Date.now();
           if (last && last.id.startsWith('live_')) {
             return [...prev.slice(0, -1), { ...last, content: last.content + delta }];
           }
           return [
             ...prev,
             {
-              id: `live_${Date.now()}`,
+              id: `live_${now}`,
               threadId,
               role: 'assistant',
               content: delta,
               modelUsed: 'gemini-live',
               citationsJson: '[]',
-              createdAt: Date.now(),
+              timestamp: now,
+              createdAt: now,
+              status: 'complete',
             },
           ];
         });
@@ -185,7 +188,9 @@ export const VortexChatScreen: React.FC<Props> = ({
       content: prompt,
       modelUsed: '',
       citationsJson: '[]',
+      timestamp: now,
       createdAt: now,
+      status: 'complete',
     };
 
     if (messages.length === 0) {
@@ -193,7 +198,9 @@ export const VortexChatScreen: React.FC<Props> = ({
         id: threadId,
         title: prompt.slice(0, 42),
         pinned: 0,
+        createdAt: now,
         updatedAt: now,
+        timestamp: now,
       });
       onRefreshThreads();
     }
@@ -207,7 +214,9 @@ export const VortexChatScreen: React.FC<Props> = ({
       content: '...',
       modelUsed: 'routing',
       citationsJson: '[]',
+      timestamp: now + 1,
       createdAt: now + 1,
+      status: 'streaming',
     };
 
     setMessages((prev) => [...prev, userMsg, placeholderAssistant]);
@@ -246,7 +255,9 @@ export const VortexChatScreen: React.FC<Props> = ({
         content: result.text,
         modelUsed: result.modelUsed,
         citationsJson: JSON.stringify(citations),
+        timestamp: Date.now(),
         createdAt: Date.now(),
+        status: 'complete',
       };
       await insertMessage(finalAssistant);
       setMessages((prev) => prev.map((m) => (m.id === streamingId ? finalAssistant : m)));
@@ -258,7 +269,7 @@ export const VortexChatScreen: React.FC<Props> = ({
       const errText = `Execution failed: ${err?.message || 'Check API keys or local GGUF model in Vault.'}`;
       setMessages((prev) =>
         prev.map((m) =>
-          m.id === streamingId ? { ...m, content: errText, modelUsed: 'error' } : m
+          m.id === streamingId ? { ...m, content: errText, modelUsed: 'error', status: 'error' } : m
         )
       );
     } finally {

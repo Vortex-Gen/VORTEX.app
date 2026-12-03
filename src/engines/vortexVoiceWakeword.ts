@@ -228,3 +228,9 @@ export async function startNativeWakewordDaemon(
   }
   return false;
 }
+
+export const vortexVoiceWakeword = {
+  initializeWakeword: async () => {
+    return startNativeWakewordDaemon(() => {}, () => {});
+  }
+};

@@ -34,12 +34,14 @@ export default function App() {
   const refreshThreads = useCallback(async () => {
     const list = await listThreads();
     if (list.length === 0) {
+      const now = Date.now();
       const initial: ChatThread = {
         id: 'default_main_thread',
         title: 'Primary Co-Pilot Thread',
         pinned: 1,
-        updatedAt: Date.now(),
-        createdAt: Date.now(),
+        createdAt: now,
+        updatedAt: now,
+        timestamp: now,
       };
       await upsertThread(initial);
       setThreads([initial]);
@@ -62,7 +64,7 @@ export default function App() {
         const fontKeys = Object.keys(assets.fonts);
         if (fontKeys.length > 0) {
           const loadMap: Record<string, string> = {};
-          for (const k of fontKeys.slice(0, 12)) {
+          for (const k of fontKeys) {
             loadMap[k] = assets.fonts[k];
           }
           await Font.loadAsync(loadMap).catch(() => {});
@@ -141,11 +143,14 @@ export default function App() {
 
   const handleCreateNewThread = async () => {
     const newId = `thread_${Date.now()}`;
+    const now = Date.now();
     await upsertThread({
       id: newId,
       title: 'New Session',
       pinned: 0,
-      updatedAt: Date.now(),
+      createdAt: now,
+      updatedAt: now,
+      timestamp: now,
     });
     await refreshThreads();
     setActiveThreadId(newId);

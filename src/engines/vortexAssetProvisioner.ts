@@ -103,29 +103,32 @@ export async function scanVortexAssets(): Promise<VortexAssetManifest> {
   }
 
   const kwEntries = await safeReadDir(wakewordDir);
-  const kwEncoder = kwEntries.find((f) => f.includes('encoder') && f.endsWith('.onnx')) || null;
-  const kwDecoder = kwEntries.find((f) => f.includes('decoder') && f.endsWith('.onnx')) || null;
-  const kwJoiner = kwEntries.find((f) => f.includes('joiner') && f.endsWith('.onnx')) || null;
+  const kwEncoder = kwEntries.find((f) => f.includes('encoder') && f.includes('int8') && f.endsWith('.onnx')) || kwEntries.find((f) => f.includes('encoder') && f.endsWith('.onnx')) || null;
+  const kwDecoder = kwEntries.find((f) => f.includes('decoder') && f.includes('int8') && f.endsWith('.onnx')) || kwEntries.find((f) => f.includes('decoder') && f.endsWith('.onnx')) || null;
+  const kwJoiner = kwEntries.find((f) => f.includes('joiner') && f.includes('int8') && f.endsWith('.onnx')) || kwEntries.find((f) => f.includes('joiner') && f.endsWith('.onnx')) || null;
   const kwTokens = kwEntries.find((f) => f.includes('tokens') && f.endsWith('.txt')) || null;
   let kwKeywords = kwEntries.find((f) => f.includes('keywords') && f.endsWith('.txt')) || null;
 
-  if (!kwKeywords && kwTokens) {
+  if (!kwKeywords) {
     const targetKeywordsUri = `${wakewordDir}keywords.txt`;
-    await FileSystem.writeAsStringAsync(targetKeywordsUri, '▁H EY ▁V OR T E X @HEY VORTEX\n').catch(() => {});
     const checkKw = await FileSystem.getInfoAsync(targetKeywordsUri);
-    if (checkKw.exists) kwKeywords = 'keywords.txt';
+    if (!checkKw.exists) {
+      await FileSystem.writeAsStringAsync(targetKeywordsUri, '▁H EY ▁V OR T E X @HEY VORTEX\n').catch(() => {});
+    }
+    const checkKw2 = await FileSystem.getInfoAsync(targetKeywordsUri);
+    if (checkKw2.exists) kwKeywords = 'keywords.txt';
   }
 
   const sttEntries = await safeReadDir(sttDir);
-  const sttEncoder = sttEntries.find((f) => f.includes('encoder') && f.endsWith('.onnx')) || null;
-  const sttDecoder = sttEntries.find((f) => f.includes('decoder') && f.endsWith('.onnx')) || null;
-  const sttJoiner = sttEntries.find((f) => f.includes('joiner') && f.endsWith('.onnx')) || null;
+  const sttEncoder = sttEntries.find((f) => f.includes('encoder') && f.includes('int8') && f.endsWith('.onnx')) || sttEntries.find((f) => f.includes('encoder') && f.endsWith('.onnx')) || null;
+  const sttDecoder = sttEntries.find((f) => f.includes('decoder') && f.includes('int8') && f.endsWith('.onnx')) || sttEntries.find((f) => f.includes('decoder') && f.endsWith('.onnx')) || null;
+  const sttJoiner = sttEntries.find((f) => f.includes('joiner') && f.includes('int8') && f.endsWith('.onnx')) || sttEntries.find((f) => f.includes('joiner') && f.endsWith('.onnx')) || null;
   const sttTokens = sttEntries.find((f) => f.includes('tokens') && f.endsWith('.txt')) || null;
 
   const ttsEntries = await safeReadDir(ttsDir);
-  const ttsModel = ttsEntries.find((f) => f.endsWith('.onnx')) || null;
+  const ttsModel = ttsEntries.find((f) => f.includes('en_US-lessac-medium') && f.endsWith('.onnx')) || ttsEntries.find((f) => f.endsWith('.onnx')) || null;
   const ttsTokens = ttsEntries.find((f) => f.includes('tokens') && f.endsWith('.txt')) || null;
-  const ttsData = ttsEntries.find((f) => f.includes('espeak') || f === 'data') || null;
+  const ttsData = ttsEntries.find((f) => f.includes('espeak-ng-data') || f.includes('espeak') || f === 'data') || null;
 
   const embEntries = await safeReadDir(embeddingsDir);
   const embModel = embEntries.find((f) => f.endsWith('.onnx')) || null;
@@ -170,7 +173,7 @@ export async function scanVortexAssets(): Promise<VortexAssetManifest> {
       model: ttsModel ? stripFileScheme(`${ttsDir}${ttsModel}`) : null,
       tokens: ttsTokens ? stripFileScheme(`${ttsDir}${ttsTokens}`) : null,
       dataDir: ttsData ? stripFileScheme(`${ttsDir}${ttsData}`) : null,
-      ready: Boolean(ttsModel && ttsTokens),
+      ready: Boolean(ttsModel && ttsTokens && ttsData),
     },
     embeddingsDir: stripFileScheme(embeddingsDir),
     embeddingsFiles: {

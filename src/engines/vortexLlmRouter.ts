@@ -13,10 +13,59 @@ export interface StreamOptions {
   preferOffline?: boolean;
   stripCodeComments?: boolean;
   onToken: (accumulatedText: string, modelTag: string) => void;
+  modelOverride?: string;
 }
 
 const GEMINI_KEYS_STORAGE = 'vortex_gemini_api_keys_v5';
-const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+
+export const TEXT_CODE_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-flash-lite-latest',
+  'gemini-2.5-flash',
+  'gemini-3.8-flash',
+  'gemini-3-flash-preview',
+  'gemma-4-26b-a4b-it',
+  'gemini-3.1-flash-lite',
+  'gemini-3.1-flash-lite-preview',
+  'gemini-flash-latest',
+  'gemini-3.5-flash',
+  'gemini-omni-1.2-flash',
+  'gemini-omni-1.1-flash',
+  'gemini-omni-flash-preview',
+  'gemini-pro-latest',
+  'gemini-3.1-pro-preview',
+  'gemini-3.1-pro-preview-customtools',
+  'gemini-4-hydrogen',
+  'gemini-4-carbon',
+  'gemini-4-neon',
+  'gemma-4-31b-it',
+  'gemini-3.6-flash',
+  'gemini-3.7-flash',
+];
+
+export const IMAGE_MODELS = [
+  'gemini-2.5-flash-image',
+  'gemini-3.1-flash-image',
+  'gemini-3.1-flash-lite-image',
+  'gemini-3-pro-image',
+  'gemini-3-pro-image-preview',
+  'gemini-3.1-flash-image-preview',
+  'gemini-nano-banana-2.1',
+  'nano-banana-pro-preview',
+];
+
+export const TRANSCRIBE_MODELS = ['gemini-3.5-transcribe'];
+
+export const TTS_MODELS = [
+  'gemini-3.8-flash-tts',
+  'gemini-3.8-flash-lite-tts',
+  'gemini-3.1-flash-tts-preview',
+  'gemini-2.5-flash-preview-tts',
+  'gemini-2.5-pro-preview-tts',
+];
+
+const modelCooldowns = new Map<string, number>();
+const disabledModels = new Set<string>();
 let llamaContextInstance: any = null;
 let keyCursor = 0;
 
@@ -45,6 +94,34 @@ export async function getGeminiApiKeys(): Promise<string[]> {
 export async function saveGeminiApiKeys(keys: string[]): Promise<void> {
   const cleaned = keys.map((k) => k.trim()).filter((k) => k.length > 15);
   await SecureStore.setItemAsync(GEMINI_KEYS_STORAGE, JSON.stringify(cleaned));
+}
+
+export function getActiveBucketStats(): { activeKeys: number; disabledModelsCount: number; cooldownsCount: number } {
+  return {
+    activeKeys: 0,
+    disabledModelsCount: disabledModels.size,
+    cooldownsCount: modelCooldowns.size,
+  };
+}
+
+function isModelUsable(key: string, modelId: string): boolean {
+  const cacheKey = `${key}::${modelId}`;
+  if (disabledModels.has(cacheKey)) return false;
+  const cooldownEnd = modelCooldowns.get(cacheKey) || 0;
+  if (Date.now() < cooldownEnd) return false;
+  return true;
+}
+
+function recordModelFailure(key: string, modelId: string, status: number) {
+  const cacheKey = `${key}::${modelId}`;
+  const now = Date.now();
+  if (status === 429) {
+    modelCooldowns.set(cacheKey, now + 60_000);
+  } else if (status === 503) {
+    modelCooldowns.set(cacheKey, now + 25_000);
+  } else if (status === 404) {
+    disabledModels.add(cacheKey);
+  }
 }
 
 export function stripCommentsFromFencedCode(markdown: string): string {
@@ -122,6 +199,7 @@ function streamGeminiSseSingleAttempt(
       if (xhr.status >= 200 && xhr.status < 300 && fullText.length > 0) {
         resolve(fullText);
       } else {
+        recordModelFailure(apiKey, modelId, xhr.status);
         reject(new Error(`HTTP_${xhr.status}`));
       }
     };
@@ -220,12 +298,15 @@ async function runOfflineQwenGguf(
 export async function generateVortexStream(options: StreamOptions): Promise<{ text: string; modelUsed: string }> {
   const keys = await getGeminiApiKeys();
   const stripComments = options.stripCodeComments !== false;
+  const targetModels = options.modelOverride ? [options.modelOverride] : TEXT_CODE_MODELS;
 
   if (!options.preferOffline && keys.length > 0) {
-    for (const modelId of GEMINI_MODELS) {
+    for (const modelId of targetModels) {
       for (let attempt = 0; attempt < keys.length; attempt++) {
         const idx = (keyCursor + attempt) % keys.length;
         const key = keys[idx];
+        if (!isModelUsable(key, modelId)) continue;
+
         let rawAccumulated = '';
         let lastEmitAt = 0;
 
@@ -267,4 +348,78 @@ export async function generateVortexStream(options: StreamOptions): Promise<{ te
   const finalOffline = stripComments ? stripCommentsFromFencedCode(offlineText) : offlineText;
   options.onToken(finalOffline, 'qwen2.5-coder-1.5b');
   return { text: finalOffline, modelUsed: 'qwen2.5-coder-1.5b' };
+}
+
+export async function generateVortexImage(prompt: string, modelOverride?: string): Promise<string> {
+  const keys = await getGeminiApiKeys();
+  const model = modelOverride || IMAGE_MODELS[0];
+  if (keys.length > 0) {
+    for (const key of keys) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const imgUrl = data?.candidates?.[0]?.content?.parts?.[0]?.fileData?.fileUri;
+          if (imgUrl) return imgUrl;
+        }
+      } catch {}
+    }
+  }
+  return `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1024&height=1024&nologo=true`;
+}
+
+export async function transcribeVortexAudio(audioBase64: string): Promise<string> {
+  const keys = await getGeminiApiKeys();
+  if (keys.length > 0) {
+    for (const key of keys) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-transcribe:generateContent?key=${encodeURIComponent(key)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{
+              parts: [
+                { text: 'Transcribe this audio precisely.' },
+                { inlineData: { mimeType: 'audio/wav', data: audioBase64 } }
+              ]
+            }]
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (txt) return txt;
+        }
+      } catch {}
+    }
+  }
+  return '';
+}
+
+export async function synthesizeVortexCloudTts(text: string): Promise<string> {
+  const keys = await getGeminiApiKeys();
+  if (keys.length > 0) {
+    for (const key of keys) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent?key=${encodeURIComponent(key)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: [{ parts: [{ text: `Synthesize speech: ${text}` }] }] }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const audio = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+          if (audio) return audio;
+        }
+      } catch {}
+    }
+  }
+  return '';
 }

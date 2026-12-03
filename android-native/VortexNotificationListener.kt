@@ -1,6 +1,7 @@
 package com.vortex.app
 
 import android.app.Notification
+import android.app.RemoteInput
 import android.content.Intent
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
@@ -12,7 +13,6 @@ import com.facebook.react.bridge.WritableMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -28,6 +28,34 @@ class VortexNotificationListener : NotificationListenerService() {
         private const val MAX_OFFLINE_QUEUE_SIZE = 150
         private const val STORAGE_QUOTA_BYTES = 5 * 1024 * 1024L
         var reactContext: ReactApplicationContext? = null
+
+        @JvmStatic
+        fun sendDirectReply(notificationKey: String, replyText: String): Boolean {
+            try {
+                val service = activeInstance ?: return false
+                val sbn = service.getActiveNotifications().find { it.key == notificationKey } ?: return false
+                val wearableExtender = Notification.WearableExtender(sbn.notification)
+                for (action in sbn.notification.actions) {
+                    if (action != null && action.remoteInputs != null) {
+                        for (remoteInput in action.remoteInputs) {
+                            val intent = Intent().apply {
+                                val bundle = Bundle().apply {
+                                    putString(remoteInput.resultKey, replyText)
+                                }
+                                RemoteInput.addResultsToIntent(action.remoteInputs, this, bundle)
+                            }
+                            action.actionIntent.send(service, 0, intent)
+                            return true
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to send direct reply", e)
+            }
+            return false
+        }
+
+        @Volatile private var activeInstance: VortexNotificationListener? = null
     }
 
     private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
@@ -36,6 +64,7 @@ class VortexNotificationListener : NotificationListenerService() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         try {
             val dbDir = File(filesDir, "vortex_notifications")
             if (!dbDir.exists()) {
@@ -67,6 +96,19 @@ class VortexNotificationListener : NotificationListenerService() {
             val category = notification.category ?: ""
             val channelId = notification.channelId ?: ""
 
+            var canReply = false
+            try {
+                if (notification.actions != null) {
+                    for (action in notification.actions) {
+                        if (action?.remoteInputs != null && action.remoteInputs.isNotEmpty()) {
+                            canReply = true
+                            break
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+
             if (title.isEmpty() && text.isEmpty()) return
 
             executor.submit {
@@ -80,6 +122,7 @@ class VortexNotificationListener : NotificationListenerService() {
                         putString("subText", subText)
                         putString("category", category)
                         putString("channelId", channelId)
+                        putBoolean("canReply", canReply)
                         putDouble("postTime", postTime.toDouble())
                         putDouble("timestamp", System.currentTimeMillis().toDouble())
                     }
@@ -95,6 +138,7 @@ class VortexNotificationListener : NotificationListenerService() {
                             subText = subText,
                             category = category,
                             channelId = channelId,
+                            canReply = canReply,
                             time = postTime,
                             payload = payloadMap
                         )
@@ -146,6 +190,7 @@ class VortexNotificationListener : NotificationListenerService() {
         subText: String,
         category: String,
         channelId: String,
+        canReply: Boolean,
         time: Long,
         payload: WritableMap
     ) {
@@ -158,6 +203,7 @@ class VortexNotificationListener : NotificationListenerService() {
                 put("subText", subText)
                 put("category", category)
                 put("channelId", channelId)
+                put("canReply", canReply)
                 put("postTime", time)
                 put("timestamp", System.currentTimeMillis())
             }
@@ -220,6 +266,7 @@ class VortexNotificationListener : NotificationListenerService() {
                 put("title", payload.getString("title") ?: "")
                 put("text", payload.getString("text") ?: "")
                 put("subText", payload.getString("subText") ?: "")
+                put("canReply", payload.getBoolean("canReply"))
                 put("timestamp", System.currentTimeMillis())
             }
 
@@ -251,6 +298,7 @@ class VortexNotificationListener : NotificationListenerService() {
                                             putString("title", obj.optString("title", ""))
                                             putString("text", obj.optString("text", ""))
                                             putString("subText", obj.optString("subText", ""))
+                                            putBoolean("canReply", obj.optBoolean("canReply", false))
                                             putDouble("timestamp", obj.optDouble("timestamp", System.currentTimeMillis().toDouble()))
                                         }
                                         context
@@ -368,6 +416,7 @@ class VortexNotificationListener : NotificationListenerService() {
         } catch (e: Exception) {
             Log.e(TAG, "Error destroying notification listener", e)
         }
+        activeInstance = null
         super.onDestroy()
     }
 }

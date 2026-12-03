@@ -1,5 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
-import { CheckCircle2, Code2, FolderGit2, Play, Plus, Upload, X } from 'lucide-react-native';
+import { CheckCircle2, Code2, FolderGit2, Play, Plus, Upload, X, Cpu } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import {
   Modal,
@@ -27,6 +27,7 @@ import {
   ProjectTask,
   VortexProject,
 } from '../db/vortexSqliteRag';
+import { VortexSelfEvolveSheet } from '../components/VortexSelfEvolveSheet';
 
 export const VortexDevStudioScreen: React.FC = () => {
   const [projects, setProjects] = useState<VortexProject[]>([]);
@@ -41,6 +42,7 @@ export const VortexDevStudioScreen: React.FC = () => {
   const [discoveryNotes, setDiscoveryNotes] = useState('60fps touch controls, pure OLED #000000 aesthetic, offline single-bundle');
   const [statusLog, setStatusLog] = useState('');
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
+  const [selfEvolveOpen, setSelfEvolveOpen] = useState(false);
 
   const refreshAll = async (selectId?: string) => {
     const all = await listProjects();
@@ -121,7 +123,13 @@ export const VortexDevStudioScreen: React.FC = () => {
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>NEW ISOLATED PROJECT</Text>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <Text style={styles.cardTitle}>NEW ISOLATED PROJECT & NAMESPACE</Text>
+          <Pressable onPress={() => setSelfEvolveOpen(true)} style={styles.evolveBtn}>
+            <Cpu size={13} color="#38BDF8" />
+            <Text style={styles.evolveBtnText}>Self-Evolve Sheet</Text>
+          </Pressable>
+        </div>
         <TextInput
           value={newName}
           onChangeText={setNewName}
@@ -138,7 +146,7 @@ export const VortexDevStudioScreen: React.FC = () => {
         />
         <TextInput
           value={newIdea}
-          onChangeText={setNewIdea}
+          onChangeText={newIdea => setNewIdea(newIdea)}
           placeholder="Describe game mechanics, UI, or app features..."
           placeholderTextColor="#64748B"
           multiline
@@ -265,6 +273,20 @@ export const VortexDevStudioScreen: React.FC = () => {
           ) : null}
         </View>
       </Modal>
+
+      <Modal visible={selfEvolveOpen} animationType="slide" transparent>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.85)', justifyContent: 'flex-end' }}>
+          <View style={{ height: '80%', backgroundColor: '#05070B', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16 }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <Text style={{ color: '#38BDF8', fontSize: 13, fontWeight: '800' }}>VORTEX SELF-EVOLVE ENGINE</Text>
+              <Pressable onPress={() => setSelfEvolveOpen(false)}>
+                <X size={20} color="#F8FAFC" />
+              </Pressable>
+            </View>
+            <VortexSelfEvolveSheet onClose={() => setSelfEvolveOpen(false)} />
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 };
@@ -281,6 +303,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   cardTitle: { color: '#38BDF8', fontSize: 10, fontWeight: '800', letterSpacing: 1.1 },
+  evolveBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#0A0D14', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, borderWidth: 1, borderColor: '#38BDF8' },
+  evolveBtnText: { color: '#38BDF8', fontSize: 11, fontWeight: '700' },
   input: {
     backgroundColor: '#0A0D14',
     color: '#F8FAFC',

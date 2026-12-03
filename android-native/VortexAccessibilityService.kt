@@ -2,8 +2,11 @@ package com.vortex.app
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Context
+import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -177,6 +180,44 @@ class VortexAccessibilityService : AccessibilityService() {
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(100L))
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         return dispatchGesture(gesture, null, null)
+    }
+
+    fun findAndTapByAnchorOrCoords(viewId: String, textAnchor: String, normX: Float, normY: Float): Boolean {
+        val root = rootInActiveWindow ?: return dispatchBezierTap(normX * resources.displayMetrics.widthPixels, normY * resources.displayMetrics.heightPixels)
+        val dm = resources.displayMetrics
+        val foundNode = if (viewId.isNotBlank()) findNodeByViewId(root, viewId) else null
+            ?: if (textAnchor.isNotBlank()) findNodeByText(root, textAnchor) else null
+
+        if (foundNode != null) {
+            val rect = Rect()
+            foundNode.getBoundsInScreen(rect)
+            if (rect.width() > 0 && rect.height() > 0) {
+                return dispatchBezierTap(rect.centerX().toFloat(), rect.centerY().toFloat())
+            }
+        }
+        return dispatchBezierTap(normX * dm.widthPixels, normY * dm.heightPixels)
+    }
+
+    private fun findNodeByViewId(node: AccessibilityNodeInfo?, targetId: String): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (targetId == node.viewIdResourceName) return node
+        for (i in 0 until node.childCount) {
+            val match = findNodeByViewId(node.getChild(i), targetId)
+            if (match != null) return match
+        }
+        return null
+    }
+
+    private fun findNodeByText(node: AccessibilityNodeInfo?, targetText: String): AccessibilityNodeInfo? {
+        if (node == null) return null
+        val txt = node.text?.toString() ?: ""
+        val desc = node.contentDescription?.toString() ?: ""
+        if (txt.contains(targetText, true) || desc.contains(targetText, true)) return node
+        for (i in 0 until node.childCount) {
+            val match = findNodeByText(node.getChild(i), targetText)
+            if (match != null) return match
+        }
+        return null
     }
 
     fun emitMacroStep(stepJson: String) {

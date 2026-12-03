@@ -18,6 +18,7 @@ export interface ChatMessage {
   role: Role;
   content: string;
   timestamp: number;
+  createdAt?: number;
   modelUsed: ModelProvider;
   tokenUsage?: TokenUsage;
   status: 'streaming' | 'complete' | 'error' | 'pending';
@@ -61,13 +62,14 @@ export interface ChatThread {
   title: string;
   createdAt: number;
   updatedAt: number;
-  model: ModelProvider;
+  timestamp?: number;
+  model?: ModelProvider;
   systemPromptOverride?: string;
   isPinned: boolean;
   projectId?: string;
-  tagList: string[];
-  messageCount: number;
-  totalTokensUsed: number;
+  tagList?: string[];
+  messageCount?: number;
+  totalTokensUsed?: number;
   summary?: string;
 }
 

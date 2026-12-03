@@ -43,6 +43,11 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x android/gradlew
 
+      - name: Setup Sherpa ONNX Libs
+        run: |
+          mkdir -p android/app/libs
+          curl -L -o android/app/libs/sherpa-onnx.aar "https://repo1.maven.org/maven2/com/k2fsa/sherpa-onnx/sherpa-onnx-aar/1.10.0/sherpa-onnx-aar-1.10.0.aar" || true
+
       - name: Build Release APK
         working-directory: android
         run: ./gradlew assembleRelease --no-daemon --stacktrace
@@ -53,4 +58,3 @@ jobs:
           name: VORTEX-Release-APK
           path: android/app/build/outputs/apk/release/app-release.apk
           retention-days: 14
-          

@@ -141,7 +141,7 @@ class VortexFloatingService : Service() {
         if (wakeLock?.isHeld == true) return
         val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
         wakeLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "VORTEX::KeepAwake").apply {
-            acquire(10 * 60 * 1000L) // 10 mins fallback
+            acquire(10 * 60 * 1000L)
         }
     }
 
@@ -206,7 +206,9 @@ class VortexFloatingService : Service() {
             size,
             size,
             overlayWindowType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
         params.gravity = Gravity.TOP or Gravity.START
@@ -243,7 +245,6 @@ class VortexFloatingService : Service() {
                 MotionEvent.ACTION_UP -> {
                     capsule.alpha = if (isStealthMode) 0.20f else 0.40f
                     if (!moved) {
-                        VortexVoiceEngine.enterCommandCapture()
                         expandToBottomSheet("Listening...")
                     } else {
                         params.x = if (params.x + size / 2 < screenWidth / 2) 0 else screenWidth - size
@@ -350,7 +351,7 @@ class VortexFloatingService : Service() {
         val chipsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        val chipLabels = listOf("Copy", "Inject", "Read Screen", "Doubt Lens", "Expand")
+        val chipLabels = listOf("Read Screen", "Optimize RAM", "Toggle Torch", "Toggle Wi-Fi", "Open Chat", "Copy", "Inject")
         for (label in chipLabels) {
             val chip = TextView(this).apply {
                 text = label
@@ -384,7 +385,7 @@ class VortexFloatingService : Service() {
             }
         }
         val inputBox = EditText(this).apply {
-            hint = "Ask VORTEX anything..."
+            hint = "Ask VORTEX inline..."
             setHintTextColor(Color.parseColor("#64748B"))
             setTextColor(Color.parseColor("#F8FAFC"))
             textSize = 14f
@@ -420,7 +421,7 @@ class VortexFloatingService : Service() {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayWindowType(),
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
         params.gravity = Gravity.BOTTOM
@@ -467,23 +468,32 @@ class VortexFloatingService : Service() {
                 val tree = VortexAccessibilityService.instance?.captureHierarchyJson() ?: "{}"
                 emitJsOverlayEvent("READ_SCREEN", tree)
             }
-            "Doubt Lens" -> {
-                statusBadgeView?.text = "DOUBT LENS"
-                val tree = VortexAccessibilityService.instance?.captureHierarchyJson() ?: "{}"
-                emitJsOverlayEvent("DOUBT_LENS", tree)
+            "Optimize RAM" -> {
+                statusBadgeType("OPTIMIZING")
+                emitJsOverlayEvent("OPTIMIZE_RAM", "free_cache")
             }
-            "Inject" -> {
-                val content = streamBodyView?.text?.toString() ?: ""
-                val injected = VortexAccessibilityService.instance?.injectTextIntoFocusedNode(content) ?: false
-                statusBadgeView?.text = if (injected) "INJECTED" else "NO FOCUS FIELD"
+            "Toggle Torch" -> {
+                emitJsOverlayEvent("TOGGLE_TORCH", "toggle")
             }
-            "Expand" -> {
+            "Toggle Wi-Fi" -> {
+                emitJsOverlayEvent("TOGGLE_WIFI", "toggle")
+            }
+            "Open Chat" -> {
                 hideBottomSheet()
                 val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
                 launchIntent?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 if (launchIntent != null) startActivity(launchIntent)
             }
+            "Inject" -> {
+                val content = streamBodyView?.text?.toString() ?: ""
+                val injected = VortexAccessibilityService.instance?.injectTextIntoFocusedNode(content) ?: false
+                statusBadgeType(if (injected) "INJECTED" else "NO FOCUS FIELD")
+            }
         }
+    }
+
+    private fun statusBadgeType(text: String) {
+        statusBadgeView?.text = text
     }
 
     private fun emitJsOverlayEvent(action: String, payload: String) {

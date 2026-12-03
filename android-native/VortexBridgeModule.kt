@@ -8,6 +8,7 @@ import android.os.Build
 import android.provider.Settings
 import android.telephony.SmsManager
 import android.util.Base64
+import androidx.core.content.FileProvider
 import androidx.work.Constraints
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
@@ -23,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -446,6 +448,45 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
             promise.resolve(String(plain, Charsets.UTF_8))
         } catch (e: Exception) {
             promise.reject("DECRYPT_ERR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun installApkUpdate(apkPath: String, promise: Promise) {
+        try {
+            val apkFile = File(apkPath)
+            if (!apkFile.exists()) {
+                promise.reject("INSTALL_ERR", "APK file not found at path: $apkPath")
+                return
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (!reactContext.packageManager.canRequestPackageInstalls()) {
+                    val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                        data = Uri.parse("package:${reactContext.packageName}")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    reactContext.startActivity(intent)
+                    promise.reject("INSTALL_PERMISSION", "Unknown app sources permission required. Settings opened.")
+                    return
+                }
+            }
+
+            val apkUri = FileProvider.getUriForFile(
+                reactContext,
+                "${reactContext.packageName}.fileprovider",
+                apkFile
+            )
+
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            reactContext.startActivity(intent)
+            promise.resolve(true)
+        } catch (e: Exception) {
+            promise.reject("INSTALL_ERR", e.message, e)
         }
     }
 }

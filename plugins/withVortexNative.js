@@ -82,6 +82,7 @@ const withVortexManifest = (config) => {
       'android.permission.RECEIVE_SMS',
       'android.permission.READ_SMS',
       'android.permission.BIND_NOTIFICATION_LISTENER_SERVICE',
+      'android.permission.REQUEST_INSTALL_PACKAGES',
       'moe.shizuku.manager.permission.API_V23',
     ];
     for (const perm of permissions) {
@@ -99,6 +100,24 @@ const withVortexManifest = (config) => {
     if (!app.receiver) app.receiver = [];
     if (!app.provider) app.provider = [];
     if (!app.property) app.property = [];
+
+    const fileProvider = {
+      $: {
+        'android:name': 'androidx.core.content.FileProvider',
+        'android:authorities': '${applicationId}.fileprovider',
+        'android:exported': 'false',
+        'android:grantUriPermissions': 'true',
+      },
+      'meta-data': [{
+        $: {
+          'android:name': 'android.support.FILE_PROVIDER_PATHS',
+          'android:resource': '@xml/vortex_file_paths',
+        },
+      }],
+    };
+    if (!app.provider.some((p) => p.$['android:name'] === 'androidx.core.content.FileProvider')) {
+      app.provider.push(fileProvider);
+    }
 
     if (!app.property.some((p) => p.$['android:name'] === 'android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE')) {
       app.property.push({
@@ -265,6 +284,16 @@ const withVortexNativeSync = (config) => {
 `;
       fs.writeFileSync(path.join(xmlDir, 'vortex_voice_interaction_config.xml'), voiceXml, 'utf8');
 
+      const filePathsXml = `<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-path name="external_storage" path="." />
+    <external-files-path name="external_files" path="." />
+    <files-path name="internal_files" path="." />
+    <cache-path name="internal_cache" path="." />
+</paths>
+`;
+      fs.writeFileSync(path.join(xmlDir, 'vortex_file_paths.xml'), filePathsXml, 'utf8');
+
       return cfg;
     },
   ]);
@@ -296,7 +325,7 @@ const withVortexMainApp = (config) => {
     let src = cfg.modResults.contents;
     if (!src.includes("VortexBridgePackage")) {
       src = src.replace(
-        /PackageList(this).packages.applys*{/,
+        /PackageList\(this\)\.packages\.apply\s*\{/,
         "PackageList(this).packages.apply {\n              add(VortexBridgePackage())"
       );
     }

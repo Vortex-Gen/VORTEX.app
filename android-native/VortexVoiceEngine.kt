@@ -3,7 +3,9 @@ package com.vortex.app
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
@@ -35,6 +37,16 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun startVoiceLoop(wakewordDir: String, sttDir: String) {
         Companion.startZeroBeepLoop(reactContext, wakewordDir, sttDir)
+    }
+
+    @ReactMethod
+    fun playPcmChunk(base64: String) {
+        Companion.playPcm(base64)
+    }
+
+    @ReactMethod
+    fun flushAudioTrack() {
+        Companion.flushPcm()
     }
 
     @ReactMethod
@@ -71,6 +83,8 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
         private var sherpaKwsStream: Any? = null
         private var sherpaSttInstance: Any? = null
         private var sherpaSttStream: Any? = null
+        private var sherpaTtsInstance: Any? = null
+        private var audioTrack: AudioTrack? = null
         private var systemTts: TextToSpeech? = null
         @Volatile private var systemTtsReady = false
 
@@ -85,6 +99,34 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
             }
         }
 
+        fun flushPcm() {
+            try {
+                audioTrack?.flush()
+            } catch (_: Exception) {
+            }
+        }
+
+        fun playPcm(base64: String) {
+            try {
+                val data = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+                if (audioTrack == null) {
+                    val rate = 16000
+                    val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                    audioTrack = AudioTrack(
+                        AudioManager.STREAM_MUSIC,
+                        rate,
+                        AudioFormat.CHANNEL_OUT_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        minBuf.coerceAtLeast(3200),
+                        AudioTrack.MODE_STREAM
+                    )
+                    audioTrack?.play()
+                }
+                audioTrack?.write(data, 0, data.size)
+            } catch (_: Exception) {
+            }
+        }
+
         private fun initSherpaReflection(wakewordDir: String, sttDir: String) {
             try {
                 val kwsConfigCls = Class.forName("com.k2fsa.sherpa.onnx.KeywordSpotterConfig")
@@ -92,9 +134,18 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
                 val kwsDirFile = File(wakewordDir)
                 if (kwsDirFile.exists() && kwsDirFile.isDirectory) {
                     val cfg = kwsConfigCls.getDeclaredConstructor().newInstance()
+                    val modelCfg = cfg.javaClass.getField("modelConfig").get(cfg)
+                    modelCfg.javaClass.getField("transducer").get(modelCfg).let { t ->
+                        t.javaClass.getField("encoder").set(t, File(wakewordDir, "encoder.int8.onnx").absolutePath)
+                        t.javaClass.getField("decoder").set(t, File(wakewordDir, "decoder.int8.onnx").absolutePath)
+                        t.javaClass.getField("joiner").set(t, File(wakewordDir, "joiner.int8.onnx").absolutePath)
+                    }
+                    modelCfg.javaClass.getField("tokens").set(modelCfg, File(wakewordDir, "tokens.txt").absolutePath)
+                    cfg.javaClass.getField("keywordsFile").set(cfg, File(wakewordDir, "keywords.txt").absolutePath)
+                    cfg.javaClass.getField("maxActivePaths").set(cfg, 4)
+                    
                     sherpaKwsInstance = kwsCls.getConstructor(kwsConfigCls).newInstance(cfg)
-                    val createStream = kwsCls.getMethod("createStream")
-                    sherpaKwsStream = createStream.invoke(sherpaKwsInstance)
+                    sherpaKwsStream = kwsCls.getMethod("createStream").invoke(sherpaKwsInstance)
                 }
             } catch (_: Exception) {
                 sherpaKwsInstance = null
@@ -107,13 +158,36 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
                 val sttDirFile = File(sttDir)
                 if (sttDirFile.exists() && sttDirFile.isDirectory) {
                     val cfg = sttConfigCls.getDeclaredConstructor().newInstance()
+                    val modelCfg = cfg.javaClass.getField("modelConfig").get(cfg)
+                    modelCfg.javaClass.getField("transducer").get(modelCfg).let { t ->
+                        t.javaClass.getField("encoder").set(t, File(sttDir, "encoder.int8.onnx").absolutePath)
+                        t.javaClass.getField("decoder").set(t, File(sttDir, "decoder.int8.onnx").absolutePath)
+                        t.javaClass.getField("joiner").set(t, File(sttDir, "joiner.int8.onnx").absolutePath)
+                    }
+                    modelCfg.javaClass.getField("tokens").set(modelCfg, File(sttDir, "tokens.txt").absolutePath)
+                    
                     sherpaSttInstance = sttCls.getConstructor(sttConfigCls).newInstance(cfg)
-                    val createStream = sttCls.getMethod("createStream")
-                    sherpaSttStream = createStream.invoke(sherpaSttInstance)
+                    sherpaSttStream = sttCls.getMethod("createStream").invoke(sherpaSttInstance)
                 }
             } catch (_: Exception) {
                 sherpaSttInstance = null
                 sherpaSttStream = null
+            }
+            
+            try {
+                val ttsDir = File(wakewordDir).parentFile?.let { File(it, "tts") }
+                if (ttsDir?.exists() == true) {
+                    val ttsConfigCls = Class.forName("com.k2fsa.sherpa.onnx.OfflineTtsConfig")
+                    val ttsCls = Class.forName("com.k2fsa.sherpa.onnx.OfflineTts")
+                    val cfg = ttsConfigCls.getDeclaredConstructor().newInstance()
+                    val vits = cfg.javaClass.getField("vits").get(cfg)
+                    vits.javaClass.getField("model").set(vits, File(ttsDir, "en_US-lessac-medium.onnx").absolutePath)
+                    vits.javaClass.getField("tokens").set(vits, File(ttsDir, "tokens.txt").absolutePath)
+                    vits.javaClass.getField("dataDir").set(vits, File(ttsDir, "espeak-ng-data").absolutePath)
+                    sherpaTtsInstance = ttsCls.getConstructor(ttsConfigCls).newInstance(cfg)
+                }
+            } catch (_: Exception) {
+                sherpaTtsInstance = null
             }
         }
 
@@ -266,9 +340,40 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
         }
 
         suspend fun synthesizeWavOffline(context: Context, text: String, outputPath: String): String {
-            initSystemTts(context)
             val outFile = File(outputPath)
             outFile.parentFile?.mkdirs()
+
+            if (sherpaTtsInstance != null) {
+                try {
+                    val createStream = sherpaTtsInstance!!.javaClass.getMethod("createStream")
+                    val stream = createStream.invoke(sherpaTtsInstance)
+                    stream.javaClass.getMethod("synthesize", String::class.java).invoke(stream, text)
+                    val samples = stream.javaClass.getMethod("getSamples").invoke(stream) as FloatArray
+                    val pcm = ShortArray(samples.size)
+                    for (i in samples.indices) pcm[i] = (samples[i] * 32767).toInt().toShort()
+                    
+                    val raf = java.io.RandomAccessFile(outFile, "rw")
+                    raf.setLength(0)
+                    raf.writeBytes("RIFF")
+                    raf.writeInt(Integer.reverseBytes(36 + pcm.size * 2))
+                    raf.writeBytes("WAVE")
+                    raf.writeBytes("fmt ")
+                    raf.writeInt(Integer.reverseBytes(16))
+                    raf.writeShort(java.lang.Short.reverseBytes(1).toInt())
+                    raf.writeShort(java.lang.Short.reverseBytes(1).toInt())
+                    raf.writeInt(Integer.reverseBytes(16000))
+                    raf.writeInt(Integer.reverseBytes(16000 * 2))
+                    raf.writeShort(java.lang.Short.reverseBytes(2).toInt())
+                    raf.writeShort(java.lang.Short.reverseBytes(16).toInt())
+                    raf.writeBytes("data")
+                    raf.writeInt(Integer.reverseBytes(pcm.size * 2))
+                    for (s in pcm) raf.writeShort(java.lang.Short.reverseBytes(s).toInt())
+                    raf.close()
+                    if (outFile.exists() && outFile.length() > 44L) return outFile.absolutePath
+                } catch (_: Exception) {}
+            }
+
+            initSystemTts(context)
             if (!systemTtsReady || systemTts == null) return ""
 
             return suspendCancellableCoroutine { cont ->

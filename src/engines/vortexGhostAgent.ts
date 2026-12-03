@@ -3,7 +3,7 @@ import { getRecentNotifications } from '../db/vortexSqliteRag';
 import {
   useVortexStore,
 } from '../store/useVortexStore';
-import { vortexLlmRouter } from './vortexLlmRouter';
+import { generateVortexStream } from './vortexLlmRouter';
 
 const { VortexBridge } = NativeModules;
 
@@ -262,13 +262,9 @@ class VortexGhostAgent {
     const promptPayload = `${prompt}\n\nVisible Screen Nodes (${snap.packageName}):\n${nodeSummary}`;
 
     try {
-      const messages = [{ role: 'user' as const, content: promptPayload, id: '1', timestamp: Date.now() }];
-      const routerEngine = vortexLlmRouter as any;
-      const reply = typeof routerEngine.route === 'function' 
-        ? await routerEngine.route(messages, 'default') 
-        : typeof routerEngine.complete === 'function'
-        ? await routerEngine.complete(promptPayload)
-        : promptPayload;
+      const messages = [{ role: 'user' as const, text: promptPayload }];
+      const res = await generateVortexStream({ messages, onToken: () => {} });
+      const reply = res.text || promptPayload;
       return {
         handled: true,
         replyText: reply,
@@ -299,13 +295,9 @@ class VortexGhostAgent {
 
       const plannerPrompt = `Goal: ${goal}\nPackage: ${snap.packageName}\nNodes:\n${nodeSummary}\nDecide next step JSON { "thought": string, "action": "tap"|"inject_text"|"done", "targetTag": number, "text": string }`;
       try {
-        const messages = [{ role: 'user' as const, content: plannerPrompt, id: '1', timestamp: Date.now() }];
-        const routerEngine = vortexLlmRouter as any;
-        const raw = typeof routerEngine.route === 'function'
-          ? await routerEngine.route(messages, 'default')
-          : typeof routerEngine.complete === 'function'
-          ? await routerEngine.complete(plannerPrompt)
-          : '{}';
+        const messages = [{ role: 'user' as const, text: plannerPrompt }];
+        const res = await generateVortexStream({ messages, onToken: () => {} });
+        const raw = res.text || '{}';
         const jsonStr = extractBalancedJson(raw);
         const decision: PlannerStepDecision = JSON.parse(jsonStr);
 
@@ -406,13 +398,9 @@ class VortexGhostAgent {
       if (notifs.length === 0) return { handled: true, replyText: 'No captured notifications in the last 24 hours.', spokenText: 'No unread notifications captured yet.', actionType: 'os_fast' };
       const rawFeed = notifs.map((n: any) => '[' + n.sender + ']: ' + n.body).join('\n');
       try {
-        const messages = [{ role: 'user' as const, content: 'Summarize these recent phone notifications concisely:\n' + rawFeed, id: '1', timestamp: Date.now() }];
-        const routerEngine = vortexLlmRouter as any;
-        const sumRes = typeof routerEngine.route === 'function'
-          ? await routerEngine.route(messages, 'default')
-          : typeof routerEngine.complete === 'function'
-          ? await routerEngine.complete(rawFeed)
-          : rawFeed;
+        const messages = [{ role: 'user' as const, text: 'Summarize these recent phone notifications concisely:\n' + rawFeed }];
+        const res = await generateVortexStream({ messages, onToken: () => {} });
+        const sumRes = res.text || rawFeed;
         return { handled: true, replyText: sumRes, spokenText: sumRes, actionType: 'os_fast' };
       } catch (_e) {
         return { handled: true, replyText: rawFeed, spokenText: 'You have ' + notifs.length + ' recent notifications.', actionType: 'os_fast' };

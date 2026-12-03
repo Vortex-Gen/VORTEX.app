@@ -18,6 +18,7 @@ export interface ChatMessage {
   role: Role;
   content: string;
   timestamp: number;
+  createdAt: number;
   modelUsed: ModelProvider | string;
   tokenUsage?: TokenUsage;
   status: 'streaming' | 'complete' | 'error' | 'pending';
@@ -31,8 +32,9 @@ export interface ChatMessage {
 export interface ChatThread {
   id: string;
   title: string;
-  createdAt?: number;
+  createdAt: number;
   updatedAt: number;
+  timestamp: number;
   model?: ModelProvider;
   systemPromptOverride?: string;
   isPinned?: boolean;
@@ -158,6 +160,7 @@ export async function getVortexDatabase(): Promise<SQLite.SQLiteDatabase> {
       id TEXT PRIMARY KEY NOT NULL,
       title TEXT NOT NULL,
       pinned INTEGER NOT NULL DEFAULT 0,
+      createdAt INTEGER NOT NULL,
       updatedAt INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS messages (
@@ -167,6 +170,7 @@ export async function getVortexDatabase(): Promise<SQLite.SQLiteDatabase> {
       content TEXT NOT NULL,
       modelUsed TEXT NOT NULL DEFAULT '',
       citationsJson TEXT NOT NULL DEFAULT '[]',
+      timestamp INTEGER NOT NULL,
       createdAt INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS rag_chunks (
@@ -433,18 +437,28 @@ export async function closeDatabaseConnection(): Promise<void> {
 
 export async function upsertThread(thread: ChatThread): Promise<void> {
   const db = await getVortexDatabase();
-  await db.runAsync('INSERT OR REPLACE INTO threads (id, title, pinned, updatedAt) VALUES (?, ?, ?, ?);', thread.id, thread.title, thread.pinned || (thread.isPinned ? 1 : 0), thread.updatedAt);
+  const createdAt = thread.createdAt || thread.timestamp || thread.updatedAt;
+  await db.runAsync('INSERT OR REPLACE INTO threads (id, title, pinned, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?);', thread.id, thread.title, thread.pinned || (thread.isPinned ? 1 : 0), createdAt, thread.updatedAt);
 }
 
 export async function listThreads(): Promise<ChatThread[]> {
   const db = await getVortexDatabase();
   const rows = await db.getAllAsync<any>('SELECT * FROM threads ORDER BY pinned DESC, updatedAt DESC;');
-  return rows.map((r) => ({ id: r.id, title: r.title, pinned: r.pinned, updatedAt: r.updatedAt, createdAt: r.updatedAt, isPinned: r.pinned === 1 }));
+  return rows.map((r) => ({
+    id: r.id,
+    title: r.title,
+    pinned: r.pinned,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+    timestamp: r.updatedAt,
+    isPinned: r.pinned === 1,
+  }));
 }
 
 export async function insertMessage(msg: ChatMessage): Promise<void> {
   const db = await getVortexDatabase();
-  await db.runAsync('INSERT OR REPLACE INTO messages (id, threadId, role, content, modelUsed, citationsJson, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?);', msg.id, msg.threadId, msg.role, msg.content, String(msg.modelUsed || ''), msg.citationsJson || '[]', msg.timestamp);
+  const t = msg.timestamp || msg.createdAt || Date.now();
+  await db.runAsync('INSERT OR REPLACE INTO messages (id, threadId, role, content, modelUsed, citationsJson, timestamp, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?);', msg.id, msg.threadId, msg.role, msg.content, String(msg.modelUsed || ''), msg.citationsJson || '[]', t, t);
 }
 
 export async function getThreadMessages(threadId: string, limit = 80): Promise<ChatMessage[]> {
@@ -458,6 +472,7 @@ export async function getThreadMessages(threadId: string, limit = 80): Promise<C
     modelUsed: r.modelUsed,
     citationsJson: r.citationsJson,
     timestamp: r.createdAt,
+    createdAt: r.createdAt,
     status: 'complete',
   }));
 }

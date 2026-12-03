@@ -10,7 +10,7 @@ import {
   peekPcSyncBatch,
 } from '../db/vortexSqliteRag';
 import { useVortexStore } from '../store/useVortexStore';
-import { vortexLlmRouter } from './vortexLlmRouter';
+import { generateVortexStream } from './vortexLlmRouter';
 
 const { VortexBridge } = NativeModules;
 
@@ -105,21 +105,16 @@ class VortexWebAndPcBridge {
     let finalPrompt = rawPrompt;
     if (params.enhancePrompt) {
       try {
-        const refined = await (vortexLlmRouter as any).routePrompt({
-          threadId: 'bridge_generation',
+        const res = await generateVortexStream({
           messages: [{
-            id: `msg_${Date.now()}`,
-            threadId: 'bridge_generation',
             role: 'user',
-            content: `Rewrite this image generation prompt into a vivid, detailed visual description (lighting, composition, textures, style) in under 55 words. Return ONLY the improved prompt text:\n"${rawPrompt}"`,
-            timestamp: Date.now(),
-            modelUsed: 'gemini-3.5-flash-lite',
-            status: 'complete'
+            text: `Rewrite this image generation prompt into a vivid, detailed visual description (lighting, composition, textures, style) in under 55 words. Return ONLY the improved prompt text:\n"${rawPrompt}"`
           }],
-          model: 'gemini-3.5-flash-lite'
+          onToken: () => {}
         });
-        if (refined && refined.content.length >= 10) {
-          finalPrompt = refined.content.replace(/^["']|["']$/g, '').trim();
+        const content = res.text || '';
+        if (content.length >= 10) {
+          finalPrompt = content.replace(/^["']|["']$/g, '').trim();
         }
       } catch (_e) {
       }
