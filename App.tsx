@@ -1,326 +1,225 @@
-import React, { useEffect, useState, useCallback, useRef, Component, ErrorInfo, ReactNode } from 'react';
-import { View, StyleSheet, ActivityIndicator, Text, Platform, AppState } from 'react-native';
-import { useVortexStore } from './src/store/useVortexStore';
-import { VortexAiStudioScreen } from './src/screens/VortexAiStudioScreen';
-import { VortexDevStudioScreen } from './src/screens/VortexDevStudioScreen';
-import VortexVaultScreen from './src/screens/VortexVaultScreen';
-import { verifyAndProvisionAssets } from './src/engines/vortexAssetProvisioner';
-import { vortexVoiceWakeword } from './src/engines/vortexVoiceWakeword';
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  FlatList,
+  StyleSheet,
+  PermissionsAndroid,
+  Platform,
+  NativeModules,
+  DeviceEventEmitter,
+  KeyboardAvoidingView,
+} from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { Ionicons } from '@expo/vector-icons';
+import { VortexNavigationShell, VortexScreenId } from './src/components/VortexNavigationShell';
+import { VortexPlusActionSheet } from './src/components/VortexPlusActionSheet';
+import {
+  VortexAIStudioScreen,
+  VortexLearningScreen,
+  VortexDevStudioScreen,
+  VortexVaultScreen,
+} from './src/screens/VortexWorkspaces';
+import { provisionVortexLocalAssets, VortexLocalInventory } from './src/services/vortexAssetProvisioner';
+import { VortexVault } from './src/services/vortexBrainVault';
+import { generateVortexResponse, speakVortexReply, ChatTurn } from './src/services/vortexLlmRouter';
 
-const VortexMemoryArbiter = {
-  initializeMemoryMonitoring: async () => {},
-  refreshMemoryStats: () => {},
-  cleanup: () => {},
-};
-
-const VortexNavigationShell = () => (
-  <View style={{ flex: 1, backgroundColor: '#000000', justifyContent: 'center', alignItems: 'center' }}>
-    <Text style={{ color: '#FFFFFF' }}>Vortex Navigation Shell</Text>
-  </View>
-);
-
-const VortexLearningScreen = () => (
-  <View style={{ flex: 1, backgroundColor: '#000000', justifyContent: 'center', alignItems: 'center' }}>
-    <Text style={{ color: '#FFFFFF' }}>Vortex Learning Screen</Text>
-  </View>
-);
-
-interface Props {
-  children: ReactNode;
+interface UiMessage extends ChatTurn {
+  id: string;
+  provider?: string;
 }
-
-interface State {
-  hasError: boolean;
-  errorMessage: string;
-  errorInfo: string;
-}
-
-class VortexErrorBoundary extends Component<Props, State> {
-  public state: State = {
-    hasError: false,
-    errorMessage: '',
-    errorInfo: ''
-  };
-
-  public static getDerivedStateFromError(error: Error): State {
-    return {
-      hasError: true,
-      errorMessage: error?.message || 'Unexpected system fault',
-      errorInfo: error?.stack || 'No stack trace available'
-    };
-  }
-
-  public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    try {
-      console.error('VORTEX_FATAL_ERROR_BOUNDARY_CAUGHT', error, errorInfo);
-    } catch {
-    }
-  }
-
-  public render() {
-    if (this.state.hasError) {
-      return (
-        <View style={boundaryStyles.container}>
-          <View style={boundaryStyles.card}>
-            <Text style={boundaryStyles.title}>VORTEX CRITICAL RECOVERY</Text>
-            <Text style={boundaryStyles.message}>{this.state.errorMessage}</Text>
-            <Text style={boundaryStyles.subMessage}>Memory Arbiter and MIUI safeguard active. System halted to prevent hardware loop.</Text>
-          </View>
-        </View>
-      );
-    }
-    return this.props.children;
-  }
-}
-
-const boundaryStyles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#000000',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20
-  },
-  card: {
-    backgroundColor: '#0A0D14',
-    borderWidth: 1,
-    borderColor: '#FF5555',
-    borderRadius: 8,
-    padding: 20,
-    width: '100%',
-    maxWidth: 360,
-    alignItems: 'center'
-  },
-  title: {
-    color: '#FF5555',
-    fontSize: 16,
-    fontWeight: 'bold',
-    marginBottom: 12,
-    letterSpacing: 1.5,
-    fontFamily: Platform.OS === 'ios' ? 'System' : 'monospace'
-  },
-  message: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    textAlign: 'center',
-    marginBottom: 10,
-    fontFamily: Platform.OS === 'ios' ? 'System' : 'monospace'
-  },
-  subMessage: {
-    color: '#8A99AD',
-    fontSize: 11,
-    textAlign: 'center',
-    lineHeight: 16
-  }
-});
 
 export default function App() {
-  const { activeScreen } = useVortexStore();
-  const [isInitialized, setIsInitialized] = useState<boolean>(false);
-  const [provisioningStatus, setProvisioningStatus] = useState<string>('Initializing VORTEX v5.0...');
-  const [provisioningProgress, setProvisioningProgress] = useState<number>(0);
-  const appStateRef = useRef(AppState.currentState);
-  const watchdogTimerRef = useRef<NodeJS.Timeout | null>(null);
-
-  const initializeVortexSystem = useCallback(async () => {
-    try {
-      setProvisioningStatus('Checking memory limits & MIUI constraints...');
-      await VortexMemoryArbiter.initializeMemoryMonitoring();
-
-      watchdogTimerRef.current = setTimeout(() => {
-        if (!isInitialized) {
-          setIsInitialized(true);
-        }
-      }, 15000);
-
-      setProvisioningStatus('Verifying & provisioning offline AI assets...');
-      await verifyAndProvisionAssets((msg: string, progress: number) => {
-        setProvisioningProgress(progress);
-        setProvisioningStatus(msg);
-      });
-
-      setProvisioningStatus('Starting wake word engine...');
-      await vortexVoiceWakeword.startListening(() => {});
-
-      if (watchdogTimerRef.current) {
-        clearTimeout(watchdogTimerRef.current);
-      }
-
-      setIsInitialized(true);
-    } catch (error: any) {
-      const errorMessage = error?.message || 'Unknown initialization error';
-      setProvisioningStatus(`Initialization warning: ${errorMessage}`);
-      if (watchdogTimerRef.current) {
-        clearTimeout(watchdogTimerRef.current);
-      }
-      setTimeout(() => {
-        setIsInitialized(true);
-      }, 2000);
-    }
-  }, [isInitialized]);
+  const [screen, setScreen] = useState<VortexScreenId>('chat');
+  const [messages, setMessages] = useState<UiMessage[]>([
+    { id: 'boot', role: 'assistant', content: 'VORTEX ß online. Say "Hey Vortex" or type below.' },
+  ]);
+  const [input, setInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [voiceReply, setVoiceReply] = useState(true);
+  const [offlineMode, setOfflineMode] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [providerLabel, setProviderLabel] = useState('Gemini 2.5 Flash');
+  const [ramLabel, setRamLabel] = useState('RAM OK');
+  const [inventory, setInventory] = useState<VortexLocalInventory | null>(null);
+  const listRef = useRef<FlatList>(null);
 
   useEffect(() => {
-    initializeVortexSystem();
+    const boot = async () => {
+      if (Platform.OS === 'android') {
+        await PermissionsAndroid.requestMultiple([
+          PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+          PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
+        ]);
+      }
+      await VortexVault.init();
+      const inv = await provisionVortexLocalAssets();
+      setInventory(inv);
 
-    const subscription = AppState.addEventListener('change', nextAppState => {
-      if (appStateRef.current.match(/inactive|background/) && nextAppState === 'active') {
+      const bridge = NativeModules.VortexBridge;
+      if (bridge?.getSystemTelemetry) {
         try {
-          VortexMemoryArbiter.refreshMemoryStats();
-        } catch {
-        }
+          const t = JSON.parse(await bridge.getSystemTelemetry());
+          setRamLabel(`${t.availRamMb}MB Free`);
+        } catch {}
       }
-      appStateRef.current = nextAppState;
-    });
-
-    return () => {
-      subscription.remove();
-      if (watchdogTimerRef.current) {
-        clearTimeout(watchdogTimerRef.current);
-      }
-      try {
-        vortexVoiceWakeword.stopListening();
-      } catch {
-      }
-      try {
-        VortexMemoryArbiter.cleanup();
-      } catch {
-      }
+      bridge?.startWakewordDetection?.();
     };
-  }, [initializeVortexSystem]);
+    boot();
 
-  const renderScreen = () => {
+    const subWake = DeviceEventEmitter.addListener('onVortexWakewordDetected', (evt) => {
+      const cmd = evt?.data?.trim();
+      if (cmd) sendPrompt(cmd);
+    });
+    const subSpeech = DeviceEventEmitter.addListener('onVortexSpeechResult', (evt) => {
+      const cmd = evt?.data?.trim();
+      if (cmd) sendPrompt(cmd);
+    });
+    return () => {
+      subWake.remove();
+      subSpeech.remove();
+    };
+  }, []);
+
+  const sendPrompt = async (overrideText?: string) => {
+    const text = (overrideText ?? input).trim();
+    if (!text || busy) return;
+    if (!overrideText) setInput('');
+
+    const userMsg: UiMessage = { id: `u_${Date.now()}`, role: 'user', content: text };
+    setMessages((prev) => [...prev, userMsg]);
+    setBusy(true);
+
     try {
-      switch (activeScreen) {
-        case 'chat':
-          return <VortexNavigationShell />;
-        case 'studio':
-          return <VortexAiStudioScreen />;
-        case 'learning':
-          return <VortexLearningScreen />;
-        case 'dev':
-          return <VortexDevStudioScreen />;
-        case 'vault':
-          return <VortexVaultScreen />;
-        default:
-          return <VortexNavigationShell />;
-      }
-    } catch (error: any) {
-      return (
-        <View style={styles.errorContainer}>
-          <Text style={styles.errorText}>Navigation Render Error</Text>
-          <Text style={styles.errorSubText}>{error?.message || 'Unexpected crash in active workspace'}</Text>
-        </View>
-      );
+      const res = await generateVortexResponse({
+        prompt: text,
+        history: messages.slice(-8),
+        preferOffline: offlineMode,
+      });
+      setProviderLabel(res.provider);
+      const botMsg: UiMessage = {
+        id: `a_${Date.now()}`,
+        role: 'assistant',
+        content: res.text,
+        provider: res.provider,
+      };
+      setMessages((prev) => [...prev, botMsg]);
+      if (voiceReply) speakVortexReply(res.text);
+    } catch (e: any) {
+      setMessages((prev) => [
+        ...prev,
+        { id: `e_${Date.now()}`, role: 'assistant', content: `Error: ${e?.message || 'Check API keys or local GGUF.'}` },
+      ]);
+    } finally {
+      setBusy(false);
     }
   };
 
-  if (!isInitialized) {
-    return (
-      <VortexErrorBoundary>
-        <View style={styles.splashContainer}>
-          <View style={styles.splashContent}>
-            <Text style={styles.splashTitle}>VORTEX v5.0</Text>
-            <Text style={styles.splashSubtitle}>Autonomous Multi-Studio Android OS</Text>
-            <Text style={styles.splashStatus}>{provisioningStatus}</Text>
-            <View style={styles.progressBarBackground}>
-              <View style={[styles.progressBarFill, { width: `${Math.max(5, Math.min(100, provisioningProgress * 100))}%` }]} />
-            </View>
-            <ActivityIndicator size="large" color="#00FFCC" style={styles.spinner} />
-            <Text style={styles.deviceSpecsText}>Redmi Note 9 Pro | 4GB RAM | Android 12</Text>
-          </View>
-        </View>
-      </VortexErrorBoundary>
-    );
-  }
-
   return (
-    <VortexErrorBoundary>
-      <View style={styles.container}>
-        {renderScreen()}
-      </View>
-    </VortexErrorBoundary>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#050507' }}>
+      <VortexNavigationShell
+        activeScreen={screen}
+        onSelectScreen={setScreen}
+        providerLabel={providerLabel}
+        ramLabel={ramLabel}
+        fontFamily={inventory?.loadedFontFamilies?.[0]}
+      >
+        {screen === 'aiStudio' ? (
+          <VortexAIStudioScreen />
+        ) : screen === 'learningStudio' ? (
+          <VortexLearningScreen />
+        ) : screen === 'devStudio' ? (
+          <VortexDevStudioScreen />
+        ) : screen === 'vault' ? (
+          <VortexVaultScreen inventory={inventory} />
+        ) : (
+          <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            <FlatList
+              ref={listRef}
+              data={messages}
+              keyExtractor={(item) => item.id}
+              contentContainerStyle={{ padding: 14, paddingBottom: 24 }}
+              onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
+              renderItem={({ item }) => (
+                <View style={[styles.bubble, item.role === 'user' ? styles.userBubble : styles.botBubble]}>
+                  <Text style={styles.msgText}>{item.content}</Text>
+                  {item.provider ? <Text style={styles.providerTag}>{item.provider}</Text> : null}
+                </View>
+              )}
+            />
+            <View style={styles.composer}>
+              <TouchableOpacity onPress={() => setSheetOpen(true)} style={styles.circleBtn}>
+                <Ionicons name="add" size={22} color="#38BDF8" />
+              </TouchableOpacity>
+              <TextInput
+                style={styles.chatInput}
+                placeholder={busy ? 'Thinking...' : 'Message VORTEX...'}
+                placeholderTextColor="#64748B"
+                value={input}
+                onChangeText={setInput}
+                multiline
+              />
+              <TouchableOpacity
+                onPress={() => {
+                  setVoiceReply((v) => !v);
+                  NativeModules.VortexBridge?.stopSpeaking?.();
+                }}
+                style={styles.circleBtn}
+              >
+                <Ionicons name={voiceReply ? 'volume-high-outline' : 'volume-mute-outline'} size={20} color="#94A3B8" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => (input.trim() ? sendPrompt() : NativeModules.VortexBridge?.startSingleCommandCapture?.())}
+                style={[styles.circleBtn, { backgroundColor: '#0284C7' }]}
+              >
+                <Ionicons name={input.trim() ? 'arrow-up' : 'mic-outline'} size={20} color="#FFFFFF" />
+              </TouchableOpacity>
+            </View>
+          </KeyboardAvoidingView>
+        )}
+      </VortexNavigationShell>
+
+      <VortexPlusActionSheet
+        visible={sheetOpen}
+        offlineMode={offlineMode}
+        onToggleOffline={() => setOfflineMode((o) => !o)}
+        onClose={() => setSheetOpen(false)}
+        onAttachmentPicked={(att) => setInput((prev) => `${prev} [Attached ${att.type}: ${att.name}]`.trim())}
+      />
+    </GestureHandlerRootView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#000000',
+  bubble: { maxWidth: '86%', padding: 13, borderRadius: 16, marginBottom: 10 },
+  userBubble: { alignSelf: 'flex-end', backgroundColor: '#0C4A6E' },
+  botBubble: {
+    alignSelf: 'flex-start',
+    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.16)',
   },
-  splashContainer: {
-    flex: 1,
-    backgroundColor: '#0A0D14',
+  msgText: { color: '#F8FAFC', fontSize: 14, lineHeight: 20 },
+  providerTag: { color: '#38BDF8', fontSize: 10, marginTop: 6 },
+  composer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    backgroundColor: '#090D16',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.08)',
+  },
+  chatInput: { flex: 1, color: '#F8FAFC', maxHeight: 100, paddingHorizontal: 10, fontSize: 14 },
+  circleBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
     justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  splashContent: {
-    width: '100%',
-    maxWidth: 320,
-    alignItems: 'center',
-  },
-  splashTitle: {
-    color: '#FFFFFF',
-    fontSize: 32,
-    fontWeight: 'bold',
-    letterSpacing: 3,
-    marginBottom: 6,
-    fontFamily: Platform.OS === 'ios' ? 'System' : 'monospace',
-  },
-  splashSubtitle: {
-    color: '#00FFCC',
-    fontSize: 11,
-    letterSpacing: 1.5,
-    marginBottom: 24,
-    textTransform: 'uppercase',
-    fontFamily: Platform.OS === 'ios' ? 'System' : 'monospace',
-  },
-  splashStatus: {
-    color: '#8A99AD',
-    fontSize: 13,
-    textAlign: 'center',
-    marginBottom: 20,
-    minHeight: 40,
-    lineHeight: 18,
-  },
-  progressBarBackground: {
-    width: '100%',
-    height: 4,
-    backgroundColor: '#1E2532',
-    borderRadius: 2,
-    overflow: 'hidden',
-    marginBottom: 20,
-  },
-  progressBarFill: {
-    height: '100%',
-    backgroundColor: '#00FFCC',
-  },
-  spinner: {
-    marginTop: 12,
-    marginBottom: 24,
-  },
-  deviceSpecsText: {
-    color: '#4A5568',
-    fontSize: 10,
-    letterSpacing: 1,
-    fontFamily: Platform.OS === 'ios' ? 'System' : 'monospace',
-  },
-  errorContainer: {
-    flex: 1,
-    backgroundColor: '#0A0D14',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  errorText: {
-    color: '#FF5555',
-    fontSize: 18,
-    fontWeight: 'bold',
-    marginBottom: 8,
-  },
-  errorSubText: {
-    color: '#8A99AD',
-    fontSize: 14,
-    textAlign: 'center',
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    marginHorizontal: 3,
   },
 });

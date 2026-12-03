@@ -5,7 +5,8 @@
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
-    "prebuild:android": "npx expo prebuild --platform android --clean"
+    "prebuild:android": "npx expo prebuild --platform android --clean",
+    "ios": "expo run:ios"
   },
   "dependencies": {
     "@expo/config-plugins": "~9.0.0",
