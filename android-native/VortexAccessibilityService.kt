@@ -243,6 +243,7 @@ class VortexAccessibilityService : AccessibilityService() {
         }
     }
 
+        @Suppress("DEPRECATION")
     fun wakeAndUnlockDevice() {
         val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
         val wl = pm.newWakeLock(
@@ -253,13 +254,6 @@ class VortexAccessibilityService : AccessibilityService() {
         )
         try {
             wl.acquire(3000L)
-        } catch (_: Exception) {}
-        try {
-            val activity = VortexFloatingService.activeActivityInstance
-            if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val km = getSystemService(Context.KEYGUARD_SERVICE) as android.os.KeyguardManager
-                km.requestDismissKeyguard(activity, null)
-            }
         } catch (_: Exception) {}
     }
 

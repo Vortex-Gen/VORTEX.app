@@ -200,7 +200,7 @@ export const VortexSettingsVaultScreen: React.FC = () => {
             onPress={async () => {
               if (Platform.OS === 'android') {
                 const perms = [PermissionsAndroid.PERMISSIONS.RECORD_AUDIO];
-                if (Platform.Version >= 33 && PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) {
+                if (Number(Platform.Version) >= 33 && PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) {
                   perms.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
                 }
                 await PermissionsAndroid.requestMultiple(perms);
@@ -250,7 +250,7 @@ export const VortexSettingsVaultScreen: React.FC = () => {
             onPress={async () => {
               if (Platform.OS === 'android') {
                 const perms = [PermissionsAndroid.PERMISSIONS.RECORD_AUDIO];
-                if (Platform.Version >= 33 && PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) {
+                if (Number(Platform.Version) >= 33 && PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) {
                   perms.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
                 }
                 await PermissionsAndroid.requestMultiple(perms);

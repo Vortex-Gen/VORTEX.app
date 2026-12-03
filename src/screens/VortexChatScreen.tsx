@@ -228,13 +228,13 @@ export const VortexChatScreen: React.FC<Props> = ({
     setIsStreaming(true);
 
     try {
-      const ghostHandled = await vortexGhostAgent.executeCommand(prompt);
-      if (ghostHandled) {
+      const ghostResult = await vortexGhostAgent.executeCommand(prompt);
+      if (ghostResult.handled) {
         const finalAssistant: ChatMessage = {
           id: streamingId,
           threadId,
           role: 'assistant',
-          content: `Executed autonomous command: ${prompt}`,
+          content: ghostResult.replyText || `Executed autonomous command: ${prompt}`,
           modelUsed: 'vortex-ghost-agent',
           citationsJson: '[]',
           timestamp: Date.now(),

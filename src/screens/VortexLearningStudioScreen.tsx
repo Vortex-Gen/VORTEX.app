@@ -134,7 +134,10 @@ export const VortexLearningStudioScreen: React.FC = () => {
       if (rawJson) {
         const parsed = JSON.parse(rawJson);
         const lines: string[] = (parsed.nodes || [])
-          .map((n: any) => (typeof n.txt === 'string' ? n.txt.trim() : ''))
+          .map((n: any) => {
+            const val = typeof n.text === 'string' ? n.text : typeof n.txt === 'string' ? n.txt : '';
+            return val.trim();
+          })
           .filter(Boolean);
         const joined = Array.from(new Set(lines)).join(' ').slice(0, 1400);
         if (joined.length > 0) {

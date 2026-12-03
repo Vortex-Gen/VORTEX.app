@@ -311,8 +311,23 @@ class VortexGhostAgent {
           };
         }
 
-        if (decision.action === 'tap' && typeof decision.targetTag === 'number' && VortexBridge?.tapByTag) {
-          await VortexBridge.tapByTag(decision.targetTag);
+        if (decision.action === 'tap' && typeof decision.targetTag === 'number') {
+          const targetNode = snap.nodes.find((n) => n.tag === decision.targetTag);
+          if (targetNode && targetNode.viewId && VortexBridge?.tapByTag) {
+            await VortexBridge.tapByTag(String(targetNode.viewId));
+          } else if (
+            targetNode &&
+            typeof targetNode.centerX === 'number' &&
+            typeof targetNode.centerY === 'number' &&
+            VortexBridge?.tapAtCoordinates
+          ) {
+            const screen = Dimensions.get('screen');
+            const normX = targetNode.centerX / Math.max(1, screen.width);
+            const normY = targetNode.centerY / Math.max(1, screen.height);
+            await VortexBridge.tapAtCoordinates(normX, normY);
+          } else if (VortexBridge?.tapByTag) {
+            await VortexBridge.tapByTag(String(decision.targetTag));
+          }
         } else if (decision.action === 'inject_text' && decision.text && VortexBridge?.injectText) {
           await VortexBridge.injectText(decision.text);
         }
@@ -381,12 +396,13 @@ class VortexGhostAgent {
       try {
         if (VortexBridge?.getSystemTelemetry) {
           const tel = await VortexBridge.getSystemTelemetry();
-          const freeRam = (tel.freeRamMb / 1024).toFixed(1);
-          const totalRam = (tel.totalRamMb / 1024).toFixed(1);
-          const freeGb = Number(tel.freeStorageGb || 0).toFixed(1);
-          const totalGb = Number(tel.totalStorageGb || 0).toFixed(1);
+          const availMb = Number(tel.freeRamMb ?? tel.availMemMb ?? 0);
+          const totalMb = Number(tel.totalRamMb ?? 4096);
+          const battPct = Number(tel.batteryPercent ?? tel.batteryPct ?? 0);
+          const freeRam = (availMb / 1024).toFixed(1);
+          const totalRam = (totalMb / 1024).toFixed(1);
           const charging = tel.isCharging ? 'Charging' : 'On Battery';
-          const msg = `Battery: ${tel.batteryPercent}% (${charging}) | RAM: ${freeRam}/${totalRam} GB free | Storage: ${freeGb}/${totalGb} GB free.`;
+          const msg = `Battery: ${battPct}% (${charging}) | RAM: ${freeRam}/${totalRam} GB free.`;
           return { handled: true, replyText: msg, spokenText: msg, actionType: 'os_fast' };
         }
       } catch (_e) {

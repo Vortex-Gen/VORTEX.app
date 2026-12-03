@@ -434,6 +434,21 @@ function base64ToUint8Array(b64: string): Uint8Array {
   return bytes;
 }
 
+function uint8ToBase64(bytes: Uint8Array): string {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b1 = bytes[i];
+    const b2 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const b3 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    out += chars[b1 >> 2];
+    out += chars[((b1 & 3) << 4) | (b2 >> 4)];
+    out += i + 1 < bytes.length ? chars[((b2 & 15) << 2) | (b3 >> 6)] : '=';
+    out += i + 2 < bytes.length ? chars[b3 & 63] : '=';
+  }
+  return out;
+}
+
 function gcd(a: number, b: number): number {
   let x = Math.abs(Math.round(a));
   let y = Math.abs(Math.round(b));
@@ -896,15 +911,13 @@ export async function removeBackgroundModnet(
   await FileSystem.makeDirectoryAsync(studioDir, { intermediates: true }).catch(() => {});
   const outUri = `${studioDir}cutout_${Date.now()}.png`;
 
-  await FileSystem.writeAsStringAsync(outUri, String.fromCharCode.apply(null, Array.from(pngBytes as Uint8Array)), {
+  const rawPng =
+    pngBytes instanceof Uint8Array
+      ? pngBytes
+      : new Uint8Array((pngBytes as any).buffer, (pngBytes as any).byteOffset || 0, (pngBytes as any).byteLength);
+  const b64Png = uint8ToBase64(rawPng);
+  await FileSystem.writeAsStringAsync(outUri, b64Png, {
     encoding: FileSystem.EncodingType.Base64,
-  }).catch(async () => {
-    let b64 = '';
-    const chunk = 8192;
-    for (let i = 0; i < pngBytes.length; i += chunk) {
-      b64 += String.fromCharCode.apply(null, Array.from((pngBytes as Uint8Array).subarray(i, i + chunk)));
-    }
-    await FileSystem.writeAsStringAsync(outUri, b64, { encoding: FileSystem.EncodingType.Base64 });
   });
 
   return {

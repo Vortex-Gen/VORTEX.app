@@ -242,7 +242,7 @@ class VortexMacroScheduler {
 
     if (upperCmd.includes('START_ORB')) {
       if (typeof store.updateOrbSettings === 'function') {
-        await store.updateOrbSettings({ orbEnabled: true });
+        store.updateOrbSettings(true, Boolean(store.orbStealthMode));
       }
       results.push('Floating Orb activated');
     }
@@ -410,7 +410,7 @@ class VortexMacroScheduler {
       if (!this.lowBatteryNotified) {
         this.lowBatteryNotified = true;
         if (typeof store.updateOrbSettings === 'function') {
-          await store.updateOrbSettings({ orbStealthMode: true });
+          store.updateOrbSettings(Boolean(store.orbEnabled), true);
         }
         this.postSystemBubbleToActiveChat(
           `Battery at ${tel.batteryPercent}%. Switched VORTEX Orb to low-power stealth mode.`

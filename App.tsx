@@ -2,7 +2,9 @@ import * as Font from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useState } from 'react';
 import { DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform, StyleSheet, Text, View } from 'react-native';
+import { VortexErrorBoundary } from './src/components/VortexErrorBoundary';
 import { VortexNavigationShell, WorkspaceId } from './src/components/VortexNavigationShell';
+import { logCrashToBlackbox } from './src/engines/vortexSelfEvolve';
 import { scanVortexAssets } from './src/engines/vortexAssetProvisioner';
 import {
   applyContextProfile,
@@ -58,6 +60,12 @@ export default function App() {
   useEffect(() => {
     let mounted = true;
     vortexMacroScheduler.start();
+    const g = globalThis as any;
+    const prevHandler = g.ErrorUtils?.getGlobalHandler?.();
+    g.ErrorUtils?.setGlobalHandler?.((err: Error, isFatal?: boolean) => {
+      logCrashToBlackbox(err?.message || 'FatalJS', err?.stack || '', isFatal ? 'GlobalFatal' : 'GlobalError').catch(() => {});
+      if (typeof prevHandler === 'function') prevHandler(err, isFatal);
+    });
 
     (async () => {
       try {
@@ -76,7 +84,7 @@ export default function App() {
 
         if (Platform.OS === 'android') {
           const perms = [PermissionsAndroid.PERMISSIONS.RECORD_AUDIO];
-          if (Platform.Version >= 33 && PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) {
+          if (Number(Platform.Version) >= 33 && PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) {
             perms.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
           }
           await PermissionsAndroid.requestMultiple(perms);
@@ -198,7 +206,7 @@ export default function App() {
   }
 
   return (
-    <>
+    <VortexErrorBoundary>
       <StatusBar style="light" backgroundColor="#000000" />
       <VortexNavigationShell
         activeWorkspace={workspace}
@@ -224,7 +232,7 @@ export default function App() {
         {workspace === 'DEV_STUDIO' ? <VortexDevStudioScreen /> : null}
         {workspace === 'VAULT' ? <VortexSettingsVaultScreen /> : null}
       </VortexNavigationShell>
-    </>
+    </VortexErrorBoundary>
   );
 }
 
