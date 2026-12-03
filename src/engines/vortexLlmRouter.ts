@@ -1,6 +1,6 @@
 import { NativeModules } from 'react-native';
 import { initLlama, LlamaContext } from 'llama.rn';
-import { getVaultKeys } from './vortexBrainVault';
+import { getAllGeminiKeys } from './vortexBrainVault';
 
 export type TaskTier = 'coding' | 'reasoning' | 'fast' | 'vision' | 'offline';
 
@@ -57,19 +57,16 @@ const deadKeys = new Set<string>();
 let localLlamaContext: LlamaContext | null = null;
 let loadedGgufPath = '';
 
-const DEFAULT_GGUF_PATHS = [
-  '/storage/emulated/0/Vortex/model/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf',
-];
+const DEFAULT_GGUF_PATH =
+  '/storage/emulated/0/Vortex/model/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf';
 
 function isKeyAvailable(key: string): boolean {
   if (!key || key.length < 20 || deadKeys.has(key)) return false;
-  const until = keyCooldowns.get(key) || 0;
-  return Date.now() >= until;
+  return Date.now() >= (keyCooldowns.get(key) || 0);
 }
 
 function markKeyRateLimited(key: string, isDaily: boolean): void {
-  const backoffMs = isDaily ? 15 * 60 * 1000 : 65 * 1000;
-  keyCooldowns.set(key, Date.now() + backoffMs);
+  keyCooldowns.set(key, Date.now() + (isDaily ? 15 * 60 * 1000 : 65 * 1000));
 }
 
 async function resolveLocalGgufPath(): Promise<string> {
@@ -80,14 +77,12 @@ async function resolveLocalGgufPath(): Promise<string> {
       if (scan?.ggufPath) return scan.ggufPath;
     }
   } catch {}
-  return DEFAULT_GGUF_PATHS[0];
+  return DEFAULT_GGUF_PATH;
 }
 
 export async function ensureLocalGgufLoaded(): Promise<LlamaContext> {
   const path = await resolveLocalGgufPath();
-  if (localLlamaContext && loadedGgufPath === path) {
-    return localLlamaContext;
-  }
+  if (localLlamaContext && loadedGgufPath === path) return localLlamaContext;
 
   const bridge = NativeModules.VortexBridge;
   if (bridge?.getSystemTelemetry) {
@@ -134,9 +129,8 @@ async function runOfflineQwen(req: LlmRequest, startedAt: number): Promise<LlmRe
     }
   );
 
-  const finalOut = (res?.text || fullText).trim();
   return {
-    text: finalOut,
+    text: (res?.text || fullText).trim(),
     modelUsed: 'qwen2.5-coder-1.5b-instruct-q4_k_m.gguf',
     keyIndexUsed: -1,
     isOffline: true,
@@ -144,11 +138,7 @@ async function runOfflineQwen(req: LlmRequest, startedAt: number): Promise<LlmRe
   };
 }
 
-async function callGeminiEndpoint(
-  apiKey: string,
-  model: string,
-  req: LlmRequest
-): Promise<string> {
+async function callGeminiEndpoint(apiKey: string, model: string, req: LlmRequest): Promise<string> {
   const isGemma = model.startsWith('gemma-');
   const parts: any[] = [];
 
@@ -161,9 +151,7 @@ async function callGeminiEndpoint(
     });
   }
 
-  const combinedPrompt = isGemma && req.systemPrompt
-    ? `${req.systemPrompt}\n\nUser: ${req.prompt}`
-    : req.prompt;
+  const combinedPrompt = isGemma && req.systemPrompt ? `${req.systemPrompt}\n\nUser: ${req.prompt}` : req.prompt;
   parts.push({ text: combinedPrompt });
 
   const body: any = {
@@ -199,14 +187,8 @@ async function callGeminiEndpoint(
     }
 
     const json = await resp.json();
-    const text = json?.candidates?.[0]?.content?.parts
-      ?.map((p: any) => p.text || '')
-      .join('')
-      .trim();
-
-    if (!text) {
-      throw new Error('EMPTY_CANDIDATE');
-    }
+    const text = json?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('').trim();
+    if (!text) throw new Error('EMPTY_CANDIDATE');
     return text;
   } finally {
     clearTimeout(timer);
@@ -215,18 +197,17 @@ async function callGeminiEndpoint(
 
 export async function generateVortexResponse(req: LlmRequest): Promise<LlmResponse> {
   const startedAt = Date.now();
-  if (req.forceOffline) {
-    return runOfflineQwen(req, startedAt);
-  }
+  if (req.forceOffline) return runOfflineQwen(req, startedAt);
 
-  const vault = await getVaultKeys();
-  const geminiKeys = (vault.geminiKeys || []).map((k: string) => k.trim()).filter(Boolean);
-  const tier = req.imageBase64 ? 'vision' : (req.tier || 'reasoning');
+  const geminiKeys = (await getAllGeminiKeys()).map((k) => k.trim()).filter(Boolean);
+  const tier: Exclude<TaskTier, 'offline'> = req.imageBase64
+    ? 'vision'
+    : !req.tier || req.tier === 'offline'
+      ? 'reasoning'
+      : req.tier;
   const models = MODEL_CHAINS[tier];
 
-  if (geminiKeys.length === 0) {
-    return runOfflineQwen(req, startedAt);
-  }
+  if (geminiKeys.length === 0) return runOfflineQwen(req, startedAt);
 
   for (const model of models) {
     for (let i = 0; i < geminiKeys.length; i++) {
@@ -246,21 +227,15 @@ export async function generateVortexResponse(req: LlmRequest): Promise<LlmRespon
       } catch (err: any) {
         const status = err?.status || 0;
         const raw = String(err?.raw || err?.message || '');
-
         if (status === 400 || status === 403) {
-          if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED')) {
-            deadKeys.add(key);
-          }
+          if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED')) deadKeys.add(key);
           continue;
         }
         if (status === 429) {
-          const isDaily = raw.toLowerCase().includes('perday') || raw.toLowerCase().includes('daily');
-          markKeyRateLimited(key, isDaily);
+          markKeyRateLimited(key, raw.toLowerCase().includes('perday') || raw.toLowerCase().includes('daily'));
           continue;
         }
-        if (status === 404) {
-          break;
-        }
+        if (status === 404) break;
         await new Promise((r) => setTimeout(r, 350));
       }
     }
@@ -270,8 +245,7 @@ export async function generateVortexResponse(req: LlmRequest): Promise<LlmRespon
 }
 
 export async function generateVortexEmbedding(text: string): Promise<number[]> {
-  const vault = await getVaultKeys();
-  const keys = (vault.geminiKeys || []).filter(isKeyAvailable);
+  const keys = (await getAllGeminiKeys()).filter(isKeyAvailable);
   for (const key of keys) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent?key=${encodeURIComponent(key)}`;
@@ -297,3 +271,11 @@ export async function generateVortexEmbedding(text: string): Promise<number[]> {
   }
   return vec;
 }
+
+export const vortexLlmRouter = {
+  generate: generateVortexResponse,
+  generateResponse: generateVortexResponse,
+  routeRequest: generateVortexResponse,
+  chat: generateVortexResponse,
+  embed: generateVortexEmbedding,
+};

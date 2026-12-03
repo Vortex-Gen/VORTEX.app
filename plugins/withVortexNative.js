@@ -32,6 +32,14 @@ const withVortexNative = (config) => {
     android:canRetrieveWindowContent="true"
     android:notificationTimeout="50" />`
       );
+      const mainApp = path.join(destDir, "MainApplication.kt");
+      if (fs.existsSync(mainApp)) {
+        let kt = fs.readFileSync(mainApp, "utf8");
+        if (!kt.includes("VortexBridgePackage")) {
+          kt = kt.replace(/PackageList\(this\)\.packages\.apply\s*\{/, "PackageList(this).packages.apply {\n              add(VortexBridgePackage())");
+          fs.writeFileSync(mainApp, kt);
+        }
+      }
       return cfg;
     },
   ]);

@@ -1,15 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { AppRegistry, SafeAreaView, StatusBar, StyleSheet, View } from 'react-native';
+import { AppRegistry, NativeModules, StatusBar } from 'react-native';
 import { VortexErrorBoundary } from './src/components/VortexErrorBoundary';
-import { VortexNavigationShell } from './src/components/VortexNavigationShell';
-import { VortexChatScreen } from './src/screens/VortexChatScreen';
-import { VortexDevStudioScreen } from './src/screens/VortexDevStudioScreen';
-import { VortexImageStudioScreen } from './src/screens/VortexImageStudioScreen';
+import { VortexNavigationShell, VortexScreenId } from './src/components/VortexNavigationShell';
+import VortexChatScreen from './src/screens/VortexChatScreen';
+import { VortexAiStudioScreen } from './src/screens/VortexAiStudioScreen';
 import { VortexLearningStudioScreen } from './src/screens/VortexLearningStudioScreen';
-import { VortexAutomationScreen } from './src/screens/VortexAutomationScreen';
-import { VortexVaultScreen } from './src/screens/VortexVaultScreen';
-import { loadLocalVortexFonts, LoadedVortexFont } from './src/engines/vortexFontLoader';
-import { initVortexSqliteRag } from './src/db/vortexSqliteRag';
+import { VortexDevStudioScreen } from './src/screens/VortexDevStudioScreen';
+import VortexVaultScreen from './src/screens/VortexVaultScreen';
+import { loadLocalVortexFonts } from './src/engines/vortexFontLoader';
+import { getVortexDatabase } from './src/db/vortexSqliteRag';
 import { generateVortexResponse } from './src/engines/vortexLlmRouter';
 
 AppRegistry.registerHeadlessTask('VortexMacroHeadlessTask', () => async (taskData: any) => {
@@ -21,71 +20,67 @@ AppRegistry.registerHeadlessTask('VortexMacroHeadlessTask', () => async (taskDat
   }
 });
 
-export type VortexStudioRoute = 'chat' | 'dev' | 'image' | 'learning' | 'automation' | 'vault';
-
 export default function App() {
-  const [activeRoute, setActiveRoute] = useState<VortexStudioRoute>('chat');
-  const [fonts, setFonts] = useState<LoadedVortexFont[]>([]);
+  const [activeScreen, setActiveScreen] = useState<VortexScreenId>('chat');
   const [activeFont, setActiveFont] = useState<string | undefined>(undefined);
+  const [ramLabel, setRamLabel] = useState<string>('RAM READY');
+  const [providerLabel, setProviderLabel] = useState<string>('GEMINI 3.8 + QWEN');
 
   useEffect(() => {
+    let mounted = true;
     (async () => {
-      await initVortexSqliteRag();
+      await getVortexDatabase().catch(() => {});
       const loaded = await loadLocalVortexFonts();
-      setFonts(loaded);
-      if (loaded.length > 0) {
+      if (mounted && loaded.length > 0) {
         setActiveFont(loaded[0].name);
       }
     })();
+
+    const refreshTelemetry = async () => {
+      try {
+        const stats = await NativeModules.VortexBridge?.getSystemTelemetry?.();
+        if (mounted && stats?.freeRamMb) {
+          setRamLabel(`${(stats.freeRamMb / 1024).toFixed(1)} GB FREE`);
+        }
+      } catch {}
+    };
+
+    refreshTelemetry();
+    const timer = setInterval(refreshTelemetry, 12000);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+    };
   }, []);
 
-  const renderActiveStudio = () => {
-    switch (activeRoute) {
-      case 'dev':
-        return <VortexDevStudioScreen activeFont={activeFont} />;
-      case 'image':
-        return <VortexImageStudioScreen activeFont={activeFont} />;
-      case 'learning':
-        return <VortexLearningStudioScreen activeFont={activeFont} />;
-      case 'automation':
-        return <VortexAutomationScreen activeFont={activeFont} />;
+  const renderScreen = () => {
+    switch (activeScreen) {
+      case 'aiStudio':
+        return <VortexAiStudioScreen />;
+      case 'learningStudio':
+        return <VortexLearningStudioScreen />;
+      case 'devStudio':
+        return <VortexDevStudioScreen />;
       case 'vault':
-        return (
-          <VortexVaultScreen
-            fonts={fonts}
-            activeFont={activeFont}
-            onSelectFont={setActiveFont}
-          />
-        );
+        return <VortexVaultScreen />;
       case 'chat':
       default:
-        return <VortexChatScreen activeFont={activeFont} />;
+        return <VortexChatScreen />;
     }
   };
 
   return (
     <VortexErrorBoundary>
-      <SafeAreaView style={styles.root}>
-        <StatusBar barStyle="light-content" backgroundColor="#000000" />
-        <VortexNavigationShell
-          activeRoute={activeRoute}
-          onNavigate={setActiveRoute}
-          activeFont={activeFont}
-        >
-          <View style={styles.container}>{renderActiveStudio()}</View>
-        </VortexNavigationShell>
-      </SafeAreaView>
+      <StatusBar barStyle="light-content" backgroundColor="#000000" />
+      <VortexNavigationShell
+        activeScreen={activeScreen}
+        onSelectScreen={setActiveScreen}
+        providerLabel={providerLabel}
+        ramLabel={ramLabel}
+        fontFamily={activeFont}
+      >
+        {renderScreen()}
+      </VortexNavigationShell>
     </VortexErrorBoundary>
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: '#000000',
-  },
-  container: {
-    flex: 1,
-    backgroundColor: '#000000',
-  },
-});

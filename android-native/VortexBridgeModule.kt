@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Rect
 import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.os.BatteryManager
@@ -13,6 +14,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.provider.Settings
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
@@ -37,10 +39,8 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
             val am = reactContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             val memInfo = ActivityManager.MemoryInfo()
             am.getMemoryInfo(memInfo)
-
             val stat = StatFs(Environment.getDataDirectory().path)
             val freeStorageMb = (stat.availableBlocksLong * stat.blockSizeLong) / (1024 * 1024)
-
             val batIntent = reactContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             val level = batIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
             val scale = batIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
@@ -72,11 +72,10 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
             val memBefore = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem / (1024 * 1024)
             Thread.sleep(250)
             val memAfter = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem / (1024 * 1024)
-            val res = Arguments.createMap().apply {
+            promise.resolve(Arguments.createMap().apply {
                 putDouble("freedMb", maxOf(0L, memAfter - memBefore).toDouble())
                 putDouble("currentFreeRamMb", memAfter.toDouble())
-            }
-            promise.resolve(res)
+            })
         } catch (e: Exception) {
             promise.reject("SWEEP_ERR", e.message, e)
         }
@@ -98,13 +97,9 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun captureScreenAndDom(promise: Promise) {
         val service = VortexAccessibilityService.instance
-        if (service == null) {
-            promise.reject("NO_ACCESSIBILITY", "Vortex Accessibility Service is not enabled")
-            return
-        }
+            ?: return promise.reject("NO_ACCESSIBILITY", "Vortex Accessibility Service disabled")
         try {
-            val domJson = service.dumpWindowHierarchyJson()
-            promise.resolve(domJson)
+            promise.resolve(service.dumpNodeTree())
         } catch (e: Exception) {
             promise.reject("DOM_ERR", e.message, e)
         }
@@ -113,47 +108,69 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun tapCoordinates(x: Double, y: Double, promise: Promise) {
         val service = VortexAccessibilityService.instance
-        if (service == null) {
-            promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
-            return
-        }
+            ?: return promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
         if (isRecordingMacro) recordedSteps.add("TAP:$x,$y")
-        service.performBezierTap(x.toFloat(), y.toFloat())
-        promise.resolve(true)
+        service.clickAt(x.toFloat(), y.toFloat()) { ok -> promise.resolve(ok) }
+    }
+
+    @ReactMethod
+    fun swipeScreen(startX: Double, startY: Double, endX: Double, endY: Double, durationMs: Double, promise: Promise) {
+        val service = VortexAccessibilityService.instance
+            ?: return promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
+        service.swipe(startX.toFloat(), startY.toFloat(), endX.toFloat(), endY.toFloat(), durationMs.toLong()) { ok ->
+            promise.resolve(ok)
+        }
     }
 
     @ReactMethod
     fun tapByTag(tagOrText: String, promise: Promise) {
         val service = VortexAccessibilityService.instance
-        if (service == null) {
-            promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
-            return
-        }
+            ?: return promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
         if (isRecordingMacro) recordedSteps.add("TAP_TEXT:$tagOrText")
-        val ok = service.clickNodeByTextOrId(tagOrText)
-        promise.resolve(ok)
+        val found = service.findNodeByText(tagOrText) ?: return promise.resolve(false)
+        var current: AccessibilityNodeInfo? = found
+        while (current != null) {
+            if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                return promise.resolve(true)
+            }
+            current = current.parent
+        }
+        val rect = Rect()
+        found.getBoundsInScreen(rect)
+        if (!rect.isEmpty) {
+            service.clickAt(rect.centerX().toFloat(), rect.centerY().toFloat()) { ok -> promise.resolve(ok) }
+        } else {
+            promise.resolve(false)
+        }
     }
 
     @ReactMethod
     fun injectText(text: String, promise: Promise) {
         val service = VortexAccessibilityService.instance
-        if (service == null) {
-            promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
-            return
-        }
+            ?: return promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
         if (isRecordingMacro) recordedSteps.add("TYPE:$text")
-        val ok = service.injectTextIntoFocusedNode(text)
-        promise.resolve(ok)
+        service.injectTextIntoFocusedNode(text) { ok -> promise.resolve(ok) }
+    }
+
+    @ReactMethod
+    fun autoUnlockDevice(pinOrPassword: String, promise: Promise) {
+        val service = VortexAccessibilityService.instance
+            ?: return promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
+        service.autoUnlockDevice(pinOrPassword) { ok -> promise.resolve(ok) }
     }
 
     @ReactMethod
     fun performGlobalAction(actionId: Int, promise: Promise) {
         val service = VortexAccessibilityService.instance
-        if (service == null) {
-            promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
-            return
+            ?: return promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
+        val ok = when (actionId) {
+            1 -> service.performGlobalBack()
+            2 -> service.performGlobalHome()
+            3 -> service.performGlobalRecents()
+            4 -> service.performGlobalNotifications()
+            else -> service.performGlobalAction(actionId)
         }
-        promise.resolve(service.performGlobalAction(actionId))
+        promise.resolve(ok)
     }
 
     @ReactMethod
@@ -175,23 +192,18 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
     fun launchAppByName(query: String, promise: Promise) {
         try {
             val pm = reactContext.packageManager
-            val packages = pm.getInstalledApplications(0)
-            val match = packages.firstOrNull {
+            val match = pm.getInstalledApplications(0).firstOrNull {
                 val label = pm.getApplicationLabel(it).toString()
-                label.equals(query, ignoreCase = true) ||
-                    label.contains(query, ignoreCase = true) ||
-                    it.packageName.contains(query, ignoreCase = true)
+                label.equals(query, true) || label.contains(query, true) || it.packageName.contains(query, true)
             }
-            if (match != null) {
-                val launchIntent = pm.getLaunchIntentForPackage(match.packageName)
-                if (launchIntent != null) {
-                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    reactContext.startActivity(launchIntent)
-                    promise.resolve(match.packageName)
-                    return
-                }
+            val launchIntent = match?.let { pm.getLaunchIntentForPackage(it.packageName) }
+            if (match != null && launchIntent != null) {
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                reactContext.startActivity(launchIntent)
+                promise.resolve(match.packageName)
+            } else {
+                promise.resolve(null)
             }
-            promise.resolve(null)
         } catch (e: Exception) {
             promise.reject("LAUNCH_ERR", e.message, e)
         }
@@ -206,9 +218,7 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
                 putExtra("prompt", prompt)
             }
             val pending = PendingIntent.getBroadcast(
-                reactContext,
-                macroId.hashCode(),
-                intent,
+                reactContext, macroId.hashCode(), intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -225,24 +235,13 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun scheduleBackgroundWork(macroId: String, prompt: String, repeatMinutes: Int, promise: Promise) {
         try {
-            val data = Data.Builder()
-                .putString("macroId", macroId)
-                .putString("prompt", prompt)
-                .build()
+            val data = Data.Builder().putString("macroId", macroId).putString("prompt", prompt).build()
             if (repeatMinutes >= 15) {
                 val req = PeriodicWorkRequestBuilder<VortexBackgroundWorker>(repeatMinutes.toLong(), TimeUnit.MINUTES)
-                    .setInputData(data)
-                    .build()
-                WorkManager.getInstance(reactContext).enqueueUniquePeriodicWork(
-                    "vortex_$macroId",
-                    ExistingPeriodicWorkPolicy.UPDATE,
-                    req
-                )
+                    .setInputData(data).build()
+                WorkManager.getInstance(reactContext).enqueueUniquePeriodicWork("vortex_$macroId", ExistingPeriodicWorkPolicy.UPDATE, req)
             } else {
-                val req = OneTimeWorkRequestBuilder<VortexBackgroundWorker>()
-                    .setInputData(data)
-                    .build()
-                WorkManager.getInstance(reactContext).enqueue(req)
+                WorkManager.getInstance(reactContext).enqueue(OneTimeWorkRequestBuilder<VortexBackgroundWorker>().setInputData(data).build())
             }
             promise.resolve(true)
         } catch (e: Exception) {
@@ -258,15 +257,11 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 reactContext.startActivity(intent)
-                promise.resolve(false)
-                return
+                return promise.resolve(false)
             }
             val svc = Intent(reactContext, VortexFloatingService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                reactContext.startForegroundService(svc)
-            } else {
-                reactContext.startService(svc)
-            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) reactContext.startForegroundService(svc)
+            else reactContext.startService(svc)
             promise.resolve(true)
         } catch (e: Exception) {
             promise.reject("ORB_ERR", e.message, e)
@@ -279,31 +274,18 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
             val base = File(Environment.getExternalStorageDirectory(), "Vortex")
             val fontsDir = File(base, "assets/fonts")
             val modelDir = File(base, "model")
-
             val fontList = Arguments.createArray()
-            if (fontsDir.exists() && fontsDir.isDirectory) {
-                fontsDir.listFiles()?.filter {
-                    it.extension.lowercase() in listOf("ttf", "otf")
-                }?.forEach {
-                    val item = Arguments.createMap().apply {
-                        putString("name", it.nameWithoutExtension)
-                        putString("path", "file://${it.absolutePath}")
-                    }
-                    fontList.pushMap(item)
-                }
+            fontsDir.listFiles()?.filter { it.extension.lowercase() in listOf("ttf", "otf") }?.forEach {
+                fontList.pushMap(Arguments.createMap().apply {
+                    putString("name", it.nameWithoutExtension)
+                    putString("path", "file://${it.absolutePath}")
+                })
             }
-
-            fun listFolder(sub: String): WritableArray {
-                val arr = Arguments.createArray()
-                val dir = File(modelDir, sub)
-                if (dir.exists() && dir.isDirectory) {
-                    dir.listFiles()?.forEach { arr.pushString(it.absolutePath) }
-                }
-                return arr
+            fun listFolder(sub: String): WritableArray = Arguments.createArray().apply {
+                File(modelDir, sub).listFiles()?.forEach { pushString(it.absolutePath) }
             }
-
             val ggufFile = modelDir.listFiles()?.firstOrNull { it.extension.lowercase() == "gguf" }
-            val result = Arguments.createMap().apply {
+            promise.resolve(Arguments.createMap().apply {
                 putBoolean("exists", base.exists())
                 putArray("fonts", fontList)
                 putString("ggufPath", ggufFile?.absolutePath ?: "")
@@ -313,8 +295,7 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
                 putArray("wakewordFiles", listFolder("wakeword"))
                 putArray("embeddingFiles", listFolder("embeddings"))
                 putArray("visionFiles", listFolder("vision"))
-            }
-            promise.resolve(result)
+            })
         } catch (e: Exception) {
             promise.reject("SCAN_ERR", e.message, e)
         }
