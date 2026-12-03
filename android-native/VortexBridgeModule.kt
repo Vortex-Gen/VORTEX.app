@@ -1,424 +1,322 @@
 package com.vortex.app
 
 import android.app.ActivityManager
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.camera2.CameraManager
+import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.provider.Settings
+import androidx.work.Data
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
-import com.facebook.react.bridge.Arguments
-import com.facebook.react.bridge.Promise
-import com.facebook.react.bridge.ReactApplicationContext
-import com.facebook.react.bridge.ReactContextBaseJavaModule
-import com.facebook.react.bridge.ReactMethod
-import com.facebook.react.bridge.ReadableMap
-import com.facebook.react.bridge.WritableMap
-import com.facebook.react.modules.core.DeviceEventManagerModule
+import com.facebook.react.bridge.*
 import java.io.File
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-class VortexBridgeModule(private val reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
+class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
+    ReactContextBaseJavaModule(reactContext) {
 
-    private val executor = Executors.newCachedThreadPool()
-    private val isMacroRecordingActive = false
-    private val macroEventsList = mutableListOf<WritableMap>()
+    private var torchEnabled = false
+    private var isRecordingMacro = false
+    private val recordedSteps = mutableListOf<String>()
 
     override fun getName(): String = "VortexBridge"
 
-    private fun sendEvent(eventName: String, params: WritableMap?) {
+    @ReactMethod
+    fun getSystemTelemetry(promise: Promise) {
         try {
-            reactContext
-                .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-                .emit(eventName, params)
+            val am = reactContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val memInfo = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(memInfo)
+
+            val stat = StatFs(Environment.getDataDirectory().path)
+            val freeStorageMb = (stat.availableBlocksLong * stat.blockSizeLong) / (1024 * 1024)
+
+            val batIntent = reactContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = batIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = batIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+            val temp = (batIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0
+
+            val map = Arguments.createMap().apply {
+                putDouble("totalRamMb", (memInfo.totalMem / (1024 * 1024)).toDouble())
+                putDouble("freeRamMb", (memInfo.availMem / (1024 * 1024)).toDouble())
+                putBoolean("lowMemory", memInfo.lowMemory)
+                putDouble("freeStorageMb", freeStorageMb.toDouble())
+                putInt("batteryPct", if (scale > 0) (level * 100) / scale else 100)
+                putDouble("batteryTempC", temp)
+                putBoolean("accessibilityActive", VortexAccessibilityService.instance != null)
+                putBoolean("overlayGranted", Settings.canDrawOverlays(reactContext))
+            }
+            promise.resolve(map)
         } catch (e: Exception) {
+            promise.reject("TELEMETRY_ERR", e.message, e)
         }
     }
 
     @ReactMethod
-    fun addListener(eventName: String) {
-    }
-
-    @ReactMethod
-    fun removeListeners(count: Int) {
-    }
-
-    @ReactMethod
-    fun getScreenHierarchy(promise: Promise) {
+    fun runTurboSweep(promise: Promise) {
         try {
-            val service = VortexAccessibilityService.instance
-            if (service == null) {
-                promise.reject("ACC_ERR", "Accessibility Service not bound")
-                return
+            reactContext.cacheDir?.deleteRecursively()
+            reactContext.externalCacheDir?.deleteRecursively()
+            System.gc()
+            val am = reactContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val memBefore = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem / (1024 * 1024)
+            Thread.sleep(250)
+            val memAfter = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem / (1024 * 1024)
+            val res = Arguments.createMap().apply {
+                putDouble("freedMb", maxOf(0L, memAfter - memBefore).toDouble())
+                putDouble("currentFreeRamMb", memAfter.toDouble())
             }
-            promise.resolve(service.dumpNodeTree())
+            promise.resolve(res)
         } catch (e: Exception) {
-            promise.reject("ACC_ERR", e.message ?: "Unknown error", e)
+            promise.reject("SWEEP_ERR", e.message, e)
         }
     }
 
     @ReactMethod
-    fun performClick(x: Float, y: Float, promise: Promise) {
+    fun toggleTorch(enable: Boolean, promise: Promise) {
         try {
-            val service = VortexAccessibilityService.instance
-            if (service == null) {
-                promise.reject("ACC_ERR", "Accessibility Service not bound")
-                return
-            }
-            service.clickAt(x, y) { success ->
-                promise.resolve(success)
-            }
+            val cm = reactContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val cameraId = cm.cameraIdList.firstOrNull() ?: throw Exception("No camera flash")
+            cm.setTorchMode(cameraId, enable)
+            torchEnabled = enable
+            promise.resolve(torchEnabled)
         } catch (e: Exception) {
-            promise.reject("ACC_ERR", e.message ?: "Unknown error", e)
+            promise.reject("TORCH_ERR", e.message, e)
         }
     }
 
     @ReactMethod
-    fun startFloatingService(promise: Promise) {
+    fun captureScreenAndDom(promise: Promise) {
+        val service = VortexAccessibilityService.instance
+        if (service == null) {
+            promise.reject("NO_ACCESSIBILITY", "Vortex Accessibility Service is not enabled")
+            return
+        }
         try {
-            val intent = Intent(reactContext, VortexFloatingService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                reactContext.startForegroundService(intent)
+            val domJson = service.dumpWindowHierarchyJson()
+            promise.resolve(domJson)
+        } catch (e: Exception) {
+            promise.reject("DOM_ERR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun tapCoordinates(x: Double, y: Double, promise: Promise) {
+        val service = VortexAccessibilityService.instance
+        if (service == null) {
+            promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
+            return
+        }
+        if (isRecordingMacro) recordedSteps.add("TAP:$x,$y")
+        service.performBezierTap(x.toFloat(), y.toFloat())
+        promise.resolve(true)
+    }
+
+    @ReactMethod
+    fun tapByTag(tagOrText: String, promise: Promise) {
+        val service = VortexAccessibilityService.instance
+        if (service == null) {
+            promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
+            return
+        }
+        if (isRecordingMacro) recordedSteps.add("TAP_TEXT:$tagOrText")
+        val ok = service.clickNodeByTextOrId(tagOrText)
+        promise.resolve(ok)
+    }
+
+    @ReactMethod
+    fun injectText(text: String, promise: Promise) {
+        val service = VortexAccessibilityService.instance
+        if (service == null) {
+            promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
+            return
+        }
+        if (isRecordingMacro) recordedSteps.add("TYPE:$text")
+        val ok = service.injectTextIntoFocusedNode(text)
+        promise.resolve(ok)
+    }
+
+    @ReactMethod
+    fun performGlobalAction(actionId: Int, promise: Promise) {
+        val service = VortexAccessibilityService.instance
+        if (service == null) {
+            promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
+            return
+        }
+        promise.resolve(service.performGlobalAction(actionId))
+    }
+
+    @ReactMethod
+    fun startMacroRecording(promise: Promise) {
+        recordedSteps.clear()
+        isRecordingMacro = true
+        promise.resolve(true)
+    }
+
+    @ReactMethod
+    fun stopMacroRecording(promise: Promise) {
+        isRecordingMacro = false
+        val arr = Arguments.createArray()
+        recordedSteps.forEach { arr.pushString(it) }
+        promise.resolve(arr)
+    }
+
+    @ReactMethod
+    fun launchAppByName(query: String, promise: Promise) {
+        try {
+            val pm = reactContext.packageManager
+            val packages = pm.getInstalledApplications(0)
+            val match = packages.firstOrNull {
+                val label = pm.getApplicationLabel(it).toString()
+                label.equals(query, ignoreCase = true) ||
+                    label.contains(query, ignoreCase = true) ||
+                    it.packageName.contains(query, ignoreCase = true)
+            }
+            if (match != null) {
+                val launchIntent = pm.getLaunchIntentForPackage(match.packageName)
+                if (launchIntent != null) {
+                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    reactContext.startActivity(launchIntent)
+                    promise.resolve(match.packageName)
+                    return
+                }
+            }
+            promise.resolve(null)
+        } catch (e: Exception) {
+            promise.reject("LAUNCH_ERR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun scheduleMacroAlarm(macroId: String, triggerAtMillis: Double, prompt: String, promise: Promise) {
+        try {
+            val am = reactContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val intent = Intent(reactContext, VortexAlarmMacroReceiver::class.java).apply {
+                putExtra("macroId", macroId)
+                putExtra("prompt", prompt)
+            }
+            val pending = PendingIntent.getBroadcast(
+                reactContext,
+                macroId.hashCode(),
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis.toLong(), pending)
             } else {
-                reactContext.startService(intent)
+                am.setExact(AlarmManager.RTC_WAKEUP, triggerAtMillis.toLong(), pending)
             }
             promise.resolve(true)
         } catch (e: Exception) {
-            promise.reject("SRV_ERR", e.message ?: "Unknown error", e)
+            promise.reject("ALARM_ERR", e.message, e)
         }
     }
 
     @ReactMethod
-    fun stopFloatingService(promise: Promise) {
+    fun scheduleBackgroundWork(macroId: String, prompt: String, repeatMinutes: Int, promise: Promise) {
         try {
-            val intent = Intent(reactContext, VortexFloatingService::class.java)
-            reactContext.stopService(intent)
+            val data = Data.Builder()
+                .putString("macroId", macroId)
+                .putString("prompt", prompt)
+                .build()
+            if (repeatMinutes >= 15) {
+                val req = PeriodicWorkRequestBuilder<VortexBackgroundWorker>(repeatMinutes.toLong(), TimeUnit.MINUTES)
+                    .setInputData(data)
+                    .build()
+                WorkManager.getInstance(reactContext).enqueueUniquePeriodicWork(
+                    "vortex_$macroId",
+                    ExistingPeriodicWorkPolicy.UPDATE,
+                    req
+                )
+            } else {
+                val req = OneTimeWorkRequestBuilder<VortexBackgroundWorker>()
+                    .setInputData(data)
+                    .build()
+                WorkManager.getInstance(reactContext).enqueue(req)
+            }
             promise.resolve(true)
         } catch (e: Exception) {
-            promise.reject("SRV_ERR", e.message ?: "Unknown error", e)
+            promise.reject("WORK_ERR", e.message, e)
         }
     }
 
     @ReactMethod
     fun startFloatingOrb(promise: Promise) {
-        startFloatingService(promise)
-    }
-
-    @ReactMethod
-    fun stopFloatingOrb(promise: Promise) {
-        stopFloatingService(promise)
-    }
-
-    @ReactMethod
-    fun setOrbState(state: String, promise: Promise) {
         try {
-            val intent = Intent(reactContext, VortexFloatingService::class.java).apply {
-                putExtra("EXTRA_ORB_STATE", state)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                reactContext.startForegroundService(intent)
-            } else {
-                reactContext.startService(intent)
-            }
-            promise.resolve(true)
-        } catch (e: Exception) {
-            promise.reject("ORB_STATE_ERR", e.message ?: "Unknown error", e)
-        }
-    }
-
-    @ReactMethod
-    fun startZeroBeepWakeword(promise: Promise) {
-        try {
-            val success = VortexVoiceEngine.getInstance(reactContext).startWakewordDetection { keyword ->
-                val params = Arguments.createMap().apply {
-                    putString("keyword", keyword)
-                    putDouble("timestamp", System.currentTimeMillis().toDouble())
+            if (!Settings.canDrawOverlays(reactContext)) {
+                val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${reactContext.packageName}")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                sendEvent("VortexWakewordTriggered", params)
-            }
-            promise.resolve(success)
-        } catch (e: Exception) {
-            promise.reject("WAKEWORD_ERR", e.message ?: "Unknown error", e)
-        }
-    }
-
-    @ReactMethod
-    fun stopZeroBeepWakeword(promise: Promise) {
-        try {
-            VortexVoiceEngine.getInstance(reactContext).stopWakewordDetection()
-            promise.resolve(true)
-        } catch (e: Exception) {
-            promise.reject("WAKEWORD_ERR", e.message ?: "Unknown error", e)
-        }
-    }
-
-    @ReactMethod
-    fun speakOfflineTts(text: String, promise: Promise) {
-        try {
-            VortexVoiceEngine.getInstance(reactContext).synthesizeSpeech(text) { success ->
-                promise.resolve(success)
-            }
-        } catch (e: Exception) {
-            promise.reject("TTS_ERR", e.message ?: "Unknown error", e)
-        }
-    }
-
-    @ReactMethod
-    fun runShizukuCommand(command: String, promise: Promise) {
-        executor.execute {
-            try {
-                var outputStr = ""
-                var errorStr = ""
-                var exitCode = -1
-
-                try {
-                    val shizukuIntent = rikka.shizuku.Shizuku.newProcess(arrayOf("sh", "-c", command), null, null)
-                    val reader = BufferedReader(InputStreamReader(shizukuIntent.inputStream))
-                    val errReader = BufferedReader(InputStreamReader(shizukuIntent.errorStream))
-                    val output = StringBuilder()
-                    val error = StringBuilder()
-                    var line: String? = reader.readLine()
-                    while (line != null) {
-                        output.append(line).append("\n")
-                        line = reader.readLine()
-                    }
-                    var errLine: String? = errReader.readLine()
-                    while (errLine != null) {
-                        error.append(errLine).append("\n")
-                        errLine = errReader.readLine()
-                    }
-                    shizukuIntent.waitFor()
-                    exitCode = shizukuIntent.exitValue()
-                    outputStr = output.toString().trim()
-                    errorStr = error.toString().trim()
-                } catch (shizukuEx: Exception) {
-                    val process = Runtime.getRuntime().exec(arrayOf("sh", "-c", command))
-                    val reader = BufferedReader(InputStreamReader(process.inputStream))
-                    val errReader = BufferedReader(InputStreamReader(process.errorStream))
-                    val output = StringBuilder()
-                    val error = StringBuilder()
-                    var line: String? = reader.readLine()
-                    while (line != null) {
-                        output.append(line).append("\n")
-                        line = reader.readLine()
-                    }
-                    var errLine: String? = errReader.readLine()
-                    while (errLine != null) {
-                        error.append(errLine).append("\n")
-                        errLine = errReader.readLine()
-                    }
-                    process.waitFor()
-                    exitCode = process.exitValue()
-                    outputStr = output.toString().trim()
-                    errorStr = error.toString().trim()
-                }
-
-                val resultMap = Arguments.createMap().apply {
-                    putInt("exitCode", exitCode)
-                    putString("stdout", outputStr)
-                    putString("stderr", errorStr)
-                }
-                promise.resolve(resultMap)
-            } catch (e: Exception) {
-                promise.reject("SHIZUKU_ERR", e.message ?: "Unknown error", e)
-            }
-        }
-    }
-
-    @ReactMethod
-    fun startMacroRecording(promise: Promise) {
-        try {
-            macroEventsList.clear()
-            val service = VortexAccessibilityService.instance
-            if (service != null) {
-                service.startMacroRecording { eventMap ->
-                    macroEventsList.add(eventMap)
-                    sendEvent("VortexMacroEventRecorded", eventMap)
-                }
-            }
-            promise.resolve(true)
-        } catch (e: Exception) {
-            promise.reject("MACRO_REC_ERR", e.message ?: "Unknown error", e)
-        }
-    }
-
-    @ReactMethod
-    fun stopMacroRecording(promise: Promise) {
-        try {
-            val service = VortexAccessibilityService.instance
-            service?.stopMacroRecording()
-            
-            val array = Arguments.createArray()
-            for (ev in macroEventsList) {
-                array.pushMap(ev)
-            }
-            promise.resolve(array)
-        } catch (e: Exception) {
-            promise.reject("MACRO_REC_ERR", e.message ?: "Unknown error", e)
-        }
-    }
-
-    @ReactMethod
-    fun playbackMacro(macroData: ReadableMap, promise: Promise) {
-        executor.execute {
-            try {
-                val service = VortexAccessibilityService.instance
-                if (service == null) {
-                    promise.reject("MACRO_PB_ERR", "Accessibility Service not bound")
-                    return@execute
-                }
-                val eventsArray = macroData.getArray("events")
-                if (eventsArray != null) {
-                    for (i in 0 until eventsArray.size()) {
-                        val ev = eventsArray.getMap(i)
-                        val type = ev.getString("type")
-                        val x = ev.getDouble("x").toFloat()
-                        val y = ev.getDouble("y").toFloat()
-                        val delay = ev.getDouble("delay").toLong()
-                        
-                        if (delay > 0) {
-                            Thread.sleep(delay)
-                        }
-                        if (type == "click") {
-                            service.clickAt(x, y) {}
-                        }
-                    }
-                }
-                promise.resolve(true)
-            } catch (e: Exception) {
-                promise.reject("MACRO_PB_ERR", e.message ?: "Unknown error", e)
-            }
-        }
-    }
-
-    @ReactMethod
-    fun checkShizukuPermission(promise: Promise) {
-        try {
-            var isAvailable = false
-            var isGranted = false
-            try {
-                if (rikka.shizuku.Shizuku.pingBinder()) {
-                    isAvailable = true
-                    isGranted = rikka.shizuku.Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED
-                }
-            } catch (e: Exception) {
-                isAvailable = false
-            }
-            val map = Arguments.createMap().apply {
-                putBoolean("isAvailable", isAvailable)
-                putBoolean("isGranted", isGranted)
-            }
-            promise.resolve(map)
-        } catch (e: Exception) {
-            promise.reject("SHIZUKU_CHECK_ERR", e.message ?: "Unknown error", e)
-        }
-    }
-
-    @ReactMethod
-    fun requestShizukuPermission(promise: Promise) {
-        try {
-            if (rikka.shizuku.Shizuku.pingBinder()) {
-                if (rikka.shizuku.Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                    rikka.shizuku.Shizuku.requestPermission(0)
-                }
-                promise.resolve(true)
-            } else {
-                promise.reject("SHIZUKU_ERR", "Shizuku binder not active")
-            }
-        } catch (e: Exception) {
-            promise.reject("SHIZUKU_REQ_ERR", e.message ?: "Unknown error", e)
-        }
-    }
-
-    @ReactMethod
-    fun dispatchAccessibilityAction(actionType: String, data: WritableMap, promise: Promise) {
-        try {
-            val service = VortexAccessibilityService.instance
-            if (service == null) {
-                promise.reject("ACC_ERR", "Accessibility Service not bound")
+                reactContext.startActivity(intent)
+                promise.resolve(false)
                 return
             }
-            when (actionType) {
-                "back" -> service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
-                "home" -> service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
-                "recents" -> service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS)
-                "notifications" -> service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
-                "quick_settings" -> service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS)
-                else -> {}
+            val svc = Intent(reactContext, VortexFloatingService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                reactContext.startForegroundService(svc)
+            } else {
+                reactContext.startService(svc)
             }
             promise.resolve(true)
         } catch (e: Exception) {
-            promise.reject("ACC_ACTION_ERR", e.message ?: "Unknown error", e)
+            promise.reject("ORB_ERR", e.message, e)
         }
     }
 
     @ReactMethod
-    fun captureScreenTree(promise: Promise) {
-        getScreenHierarchy(promise)
-    }
-
-    @ReactMethod
-    fun getDeviceMemoryStats(promise: Promise) {
+    fun scanLocalVortexAssets(promise: Promise) {
         try {
-            val activityManager = reactContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            val memInfo = ActivityManager.MemoryInfo()
-            activityManager.getMemoryInfo(memInfo)
+            val base = File(Environment.getExternalStorageDirectory(), "Vortex")
+            val fontsDir = File(base, "assets/fonts")
+            val modelDir = File(base, "model")
 
-            val map = Arguments.createMap().apply {
-                putDouble("totalMemory", memInfo.totalMem.toDouble())
-                putDouble("availableMemory", memInfo.availMem.toDouble())
-                putBoolean("isLowMemory", memInfo.lowMemory)
-                putDouble("threshold", memInfo.threshold.toDouble())
+            val fontList = Arguments.createArray()
+            if (fontsDir.exists() && fontsDir.isDirectory) {
+                fontsDir.listFiles()?.filter {
+                    it.extension.lowercase() in listOf("ttf", "otf")
+                }?.forEach {
+                    val item = Arguments.createMap().apply {
+                        putString("name", it.nameWithoutExtension)
+                        putString("path", "file://${it.absolutePath}")
+                    }
+                    fontList.pushMap(item)
+                }
             }
-            promise.resolve(map)
-        } catch (e: Exception) {
-            promise.reject("MEM_ERR", e.message ?: "Unknown error", e)
-        }
-    }
 
-    @ReactMethod
-    fun trimDeviceMemory(level: Int, promise: Promise) {
-        try {
-            val params = Arguments.createMap().apply {
-                putInt("level", level)
-                putDouble("timestamp", System.currentTimeMillis().toDouble())
+            fun listFolder(sub: String): WritableArray {
+                val arr = Arguments.createArray()
+                val dir = File(modelDir, sub)
+                if (dir.exists() && dir.isDirectory) {
+                    dir.listFiles()?.forEach { arr.pushString(it.absolutePath) }
+                }
+                return arr
             }
-            sendEvent("VortexMemoryPressure", params)
-            promise.resolve(true)
-        } catch (e: Exception) {
-            promise.reject("MEM_TRIM_ERR", e.message ?: "Unknown error", e)
-        }
-    }
 
-    @ReactMethod
-    fun scheduleBackgroundWorker(workerName: String, promise: Promise) {
-        try {
-            val workRequest = OneTimeWorkRequestBuilder<VortexBackgroundWorker>().build()
-            WorkManager.getInstance(reactContext).enqueue(workRequest)
-            promise.resolve(true)
-        } catch (e: Exception) {
-            promise.reject("WORKER_ERR", e.message ?: "Unknown error", e)
-        }
-    }
-
-    @ReactMethod
-    fun checkStoragePath(path: String, promise: Promise) {
-        try {
-            val file = File(path)
-            val exists = file.exists()
-            val map = Arguments.createMap().apply {
-                putBoolean("exists", exists)
-                putBoolean("isDirectory", file.isDirectory)
-                putDouble("freeSpace", if (exists) file.freeSpace.toDouble() else 0.0)
-                putDouble("totalSpace", if (exists) file.totalSpace.toDouble() else 0.0)
+            val ggufFile = modelDir.listFiles()?.firstOrNull { it.extension.lowercase() == "gguf" }
+            val result = Arguments.createMap().apply {
+                putBoolean("exists", base.exists())
+                putArray("fonts", fontList)
+                putString("ggufPath", ggufFile?.absolutePath ?: "")
+                putDouble("ggufSizeMb", ((ggufFile?.length() ?: 0L) / (1024 * 1024)).toDouble())
+                putArray("sttFiles", listFolder("stt"))
+                putArray("ttsFiles", listFolder("tts"))
+                putArray("wakewordFiles", listFolder("wakeword"))
+                putArray("embeddingFiles", listFolder("embeddings"))
+                putArray("visionFiles", listFolder("vision"))
             }
-            promise.resolve(map)
+            promise.resolve(result)
         } catch (e: Exception) {
-            promise.reject("STORAGE_ERR", e.message ?: "Unknown error", e)
+            promise.reject("SCAN_ERR", e.message, e)
         }
     }
 }
