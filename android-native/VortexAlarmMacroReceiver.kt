@@ -8,7 +8,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
-import com.facebook.react.HeadlessJSTaskService
+import com.facebook.react.HeadlessJsTaskService
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -74,7 +74,7 @@ class VortexAlarmMacroReceiver : BroadcastReceiver() {
                 } else {
                     context.startService(serviceIntent)
                 }
-                HeadlessJSTaskService.acquireWakeLockNow(context)
+                HeadlessJsTaskService.acquireWakeLockNow(context)
                 serviceStarted = true
             } catch (e: Exception) {
                 Log.e(TAG, "Primary headless service start failed for macro: $macroName. Attempting fallback.", e)

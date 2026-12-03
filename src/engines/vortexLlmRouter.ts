@@ -1,281 +1,270 @@
-import { NativeModules } from 'react-native';
-import { initLlama, LlamaContext } from 'llama.rn';
-import { getAllGeminiKeys } from './vortexBrainVault';
+import * as SecureStore from 'expo-secure-store';
+import { scanVortexAssets } from './vortexAssetProvisioner';
+import { memoryGovernor } from './vortexMemoryGovernor';
 
-export type TaskTier = 'coding' | 'reasoning' | 'fast' | 'vision' | 'offline';
-
-export interface LlmRequest {
-  prompt: string;
-  systemPrompt?: string;
-  tier?: TaskTier;
-  imageBase64?: string;
-  imageMimeType?: string;
-  forceOffline?: boolean;
-  maxTokens?: number;
-  temperature?: number;
-  onToken?: (chunk: string) => void;
-}
-
-export interface LlmResponse {
+export interface LlmMessage {
+  role: 'system' | 'user' | 'model';
   text: string;
-  modelUsed: string;
-  keyIndexUsed: number;
-  isOffline: boolean;
-  latencyMs: number;
 }
 
-const MODEL_CHAINS: Record<Exclude<TaskTier, 'offline'>, string[]> = {
-  coding: [
-    'gemini-3.8-flash',
-    'gemini-3.6-flash',
-    'gemini-3.5-flash-lite',
-    'gemma-4-31b-it',
-    'gemini-3.1-flash-lite',
-  ],
-  reasoning: [
-    'gemini-3.8-flash',
-    'gemini-3.6-flash',
-    'gemma-4-31b-it',
-    'gemini-3.5-flash-lite',
-    'gemma-4-26b-a4b-it',
-  ],
-  fast: [
-    'gemini-3.5-flash-lite',
-    'gemini-3.1-flash-lite',
-    'gemini-3.6-flash',
-    'gemma-4-26b-a4b-it',
-  ],
-  vision: [
-    'gemini-3.8-flash',
-    'gemini-3.6-flash',
-    'gemini-3.5-flash-lite',
-  ],
-};
-
-const keyCooldowns = new Map<string, number>();
-const deadKeys = new Set<string>();
-let localLlamaContext: LlamaContext | null = null;
-let loadedGgufPath = '';
-
-const DEFAULT_GGUF_PATH =
-  '/storage/emulated/0/Vortex/model/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf';
-
-function isKeyAvailable(key: string): boolean {
-  if (!key || key.length < 20 || deadKeys.has(key)) return false;
-  return Date.now() >= (keyCooldowns.get(key) || 0);
+export interface StreamOptions {
+  messages: LlmMessage[];
+  systemInstruction?: string;
+  preferOffline?: boolean;
+  stripCodeComments?: boolean;
+  onToken: (accumulatedText: string, modelTag: string) => void;
 }
 
-function markKeyRateLimited(key: string, isDaily: boolean): void {
-  keyCooldowns.set(key, Date.now() + (isDaily ? 15 * 60 * 1000 : 65 * 1000));
+const GEMINI_KEYS_STORAGE = 'vortex_gemini_api_keys_v5';
+const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+let llamaContextInstance: any = null;
+let keyCursor = 0;
+
+async function releaseLlamaContext(): Promise<void> {
+  if (llamaContextInstance) {
+    try {
+      await llamaContextInstance.release?.();
+    } catch {}
+    llamaContextInstance = null;
+  }
 }
 
-async function resolveLocalGgufPath(): Promise<string> {
+memoryGovernor.registerReleaser('LLM_GGUF', releaseLlamaContext);
+
+export async function getGeminiApiKeys(): Promise<string[]> {
   try {
-    const bridge = NativeModules.VortexBridge;
-    if (bridge?.scanLocalVortexAssets) {
-      const scan = await bridge.scanLocalVortexAssets();
-      if (scan?.ggufPath) return scan.ggufPath;
-    }
-  } catch {}
-  return DEFAULT_GGUF_PATH;
+    const raw = await SecureStore.getItemAsync(GEMINI_KEYS_STORAGE);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.filter((k) => typeof k === 'string' && k.trim().length > 15) : [];
+  } catch {
+    return [];
+  }
 }
 
-export async function ensureLocalGgufLoaded(): Promise<LlamaContext> {
-  const path = await resolveLocalGgufPath();
-  if (localLlamaContext && loadedGgufPath === path) return localLlamaContext;
+export async function saveGeminiApiKeys(keys: string[]): Promise<void> {
+  const cleaned = keys.map((k) => k.trim()).filter((k) => k.length > 15);
+  await SecureStore.setItemAsync(GEMINI_KEYS_STORAGE, JSON.stringify(cleaned));
+}
 
-  const bridge = NativeModules.VortexBridge;
-  if (bridge?.getSystemTelemetry) {
-    const stats = await bridge.getSystemTelemetry();
-    if (stats?.freeRamMb && stats.freeRamMb < 1350 && bridge?.runTurboSweep) {
-      await bridge.runTurboSweep();
-    }
-  }
-
-  if (localLlamaContext) {
-    await localLlamaContext.release();
-    localLlamaContext = null;
-  }
-
-  localLlamaContext = await initLlama({
-    model: path,
-    use_mlock: false,
-    n_ctx: 2048,
-    n_threads: 4,
-    n_gpu_layers: 0,
+export function stripCommentsFromFencedCode(markdown: string): string {
+  return markdown.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_full, lang, code) => {
+    const noBlockComments = code.replace(/\/\*[\s\S]*?\*\//g, '');
+    const cleanedLines = noBlockComments
+      .split('\n')
+      .map((line: string) => {
+        if (line.trim().startsWith('//')) return '';
+        return line.replace(/([^:"'])\/\/.*$/, '$1').replace(/\s+$/, '');
+      })
+      .filter((line: string, idx: number, arr: string[]) => !(line === '' && arr[idx - 1] === ''));
+    return `\`\`\`${lang}\n${cleanedLines.join('\n')}\n\`\`\``;
   });
-  loadedGgufPath = path;
-  return localLlamaContext;
 }
 
-async function runOfflineQwen(req: LlmRequest, startedAt: number): Promise<LlmResponse> {
-  const ctx = await ensureLocalGgufLoaded();
-  const sys = req.systemPrompt || 'You are VORTEX, a fast offline engineering and automation assistant.';
-  const formatted = `<|im_start|>system\n${sys}<|im_end|>\n<|im_start|>user\n${req.prompt}<|im_end|>\n<|im_start|>assistant\n`;
-  let fullText = '';
+function streamGeminiSseSingleAttempt(
+  apiKey: string,
+  modelId: string,
+  messages: LlmMessage[],
+  systemInstruction: string | undefined,
+  onChunk: (deltaText: string) => void
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    xhr.setRequestHeader('Content-Type', 'application/json');
 
-  const res = await ctx.completion(
+    let processedLength = 0;
+    let fullText = '';
+    let gotFirstByte = false;
+
+    const firstByteTimer = setTimeout(() => {
+      if (!gotFirstByte) {
+        xhr.abort();
+        reject(new Error('FIRST_BYTE_TIMEOUT_6000MS'));
+      }
+    }, 6000);
+
+    const parseNewSseData = (rawResponse: string) => {
+      const fresh = rawResponse.slice(processedLength);
+      processedLength = rawResponse.length;
+      const lines = fresh.split(/\r?\n/);
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr || jsonStr === '[DONE]') continue;
+        try {
+          const parsed = JSON.parse(jsonStr);
+          const parts = parsed?.candidates?.[0]?.content?.parts;
+          if (Array.isArray(parts)) {
+            for (const p of parts) {
+              if (typeof p.text === 'string' && p.text.length > 0) {
+                if (!gotFirstByte) {
+                  gotFirstByte = true;
+                  clearTimeout(firstByteTimer);
+                }
+                fullText += p.text;
+                onChunk(p.text);
+              }
+            }
+          }
+        } catch {}
+      }
+    };
+
+    xhr.onprogress = () => {
+      parseNewSseData(xhr.responseText || '');
+    };
+
+    xhr.onload = () => {
+      clearTimeout(firstByteTimer);
+      parseNewSseData(xhr.responseText || '');
+      if (xhr.status >= 200 && xhr.status < 300 && fullText.length > 0) {
+        resolve(fullText);
+      } else {
+        reject(new Error(`HTTP_${xhr.status}`));
+      }
+    };
+
+    xhr.onerror = () => {
+      clearTimeout(firstByteTimer);
+      reject(new Error('NETWORK_ERROR'));
+    };
+
+    const contents = messages
+      .filter((m) => m.role !== 'system')
+      .slice(-14)
+      .map((m) => ({
+        role: m.role === 'user' ? 'user' : 'model',
+        parts: [{ text: m.text }],
+      }));
+
+    const body: Record<string, any> = {
+      contents,
+      generationConfig: {
+        temperature: 0.45,
+        maxOutputTokens: 4096,
+      },
+    };
+    if (systemInstruction && systemInstruction.trim().length > 0) {
+      body.systemInstruction = { parts: [{ text: systemInstruction }] };
+    }
+
+    xhr.send(JSON.stringify(body));
+  });
+}
+
+async function runOfflineQwenGguf(
+  messages: LlmMessage[],
+  systemInstruction: string | undefined,
+  onProgress: (accumulated: string) => void
+): Promise<string> {
+  const assets = await scanVortexAssets();
+  if (!assets.qwenModelPath) {
+    throw new Error('QWEN_GGUF_NOT_FOUND');
+  }
+
+  const slotGranted = await memoryGovernor.acquireSlot('LLM_GGUF');
+  if (!slotGranted) {
+    throw new Error('LOW_RAM_GUARD_BLOCKED_GGUF');
+  }
+
+  const llamaModule = require('llama.rn');
+  if (!llamaContextInstance) {
+    llamaContextInstance = await llamaModule.initLlama({
+      model: assets.qwenModelPath,
+      use_mmap: true,
+      use_mlock: false,
+      n_ctx: 2048,
+      n_batch: 256,
+      n_threads: 6,
+    });
+  }
+
+  const sysPrompt = systemInstruction || 'You are VORTEX, an autonomous Android AI assistant. Be direct and concise.';
+  let prompt = `<|im_start|>system\n${sysPrompt}<|im_end|>\n`;
+  for (const m of messages.slice(-6)) {
+    const roleTag = m.role === 'user' ? 'user' : 'assistant';
+    prompt += `<|im_start|>${roleTag}\n${m.text}<|im_end|>\n`;
+  }
+  prompt += '<|im_start|>assistant\n';
+
+  let accumulated = '';
+  let lastEmit = 0;
+
+  const res = await llamaContextInstance.completion(
     {
-      prompt: formatted,
-      n_predict: req.maxTokens || 768,
-      temperature: req.temperature ?? 0.3,
+      prompt,
+      n_predict: 768,
+      temperature: 0.4,
       stop: ['<|im_end|>', '<|endoftext|>'],
     },
-    (data) => {
+    (data: { token?: string }) => {
       if (data?.token) {
-        fullText += data.token;
-        req.onToken?.(data.token);
+        accumulated += data.token;
+        const now = Date.now();
+        if (now - lastEmit >= 45) {
+          lastEmit = now;
+          onProgress(accumulated);
+        }
       }
     }
   );
 
-  return {
-    text: (res?.text || fullText).trim(),
-    modelUsed: 'qwen2.5-coder-1.5b-instruct-q4_k_m.gguf',
-    keyIndexUsed: -1,
-    isOffline: true,
-    latencyMs: Date.now() - startedAt,
-  };
+  memoryGovernor.touchSlot('LLM_GGUF');
+  const finalOut = (res?.text || accumulated).trim();
+  onProgress(finalOut);
+  return finalOut;
 }
 
-async function callGeminiEndpoint(apiKey: string, model: string, req: LlmRequest): Promise<string> {
-  const isGemma = model.startsWith('gemma-');
-  const parts: any[] = [];
+export async function generateVortexStream(options: StreamOptions): Promise<{ text: string; modelUsed: string }> {
+  const keys = await getGeminiApiKeys();
+  const stripComments = options.stripCodeComments !== false;
 
-  if (req.imageBase64 && !isGemma) {
-    parts.push({
-      inlineData: {
-        mimeType: req.imageMimeType || 'image/jpeg',
-        data: req.imageBase64,
-      },
-    });
-  }
+  if (!options.preferOffline && keys.length > 0) {
+    for (const modelId of GEMINI_MODELS) {
+      for (let attempt = 0; attempt < keys.length; attempt++) {
+        const idx = (keyCursor + attempt) % keys.length;
+        const key = keys[idx];
+        let rawAccumulated = '';
+        let lastEmitAt = 0;
 
-  const combinedPrompt = isGemma && req.systemPrompt ? `${req.systemPrompt}\n\nUser: ${req.prompt}` : req.prompt;
-  parts.push({ text: combinedPrompt });
-
-  const body: any = {
-    contents: [{ role: 'user', parts }],
-    generationConfig: {
-      temperature: req.temperature ?? 0.35,
-      maxOutputTokens: req.maxTokens || 4096,
-    },
-  };
-
-  if (!isGemma && req.systemPrompt) {
-    body.systemInstruction = { parts: [{ text: req.systemPrompt }] };
-  }
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 28000);
-
-  try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const resp = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-
-    if (!resp.ok) {
-      const errBody = await resp.text();
-      const err: any = new Error(`HTTP_${resp.status}: ${errBody.slice(0, 180)}`);
-      err.status = resp.status;
-      err.raw = errBody;
-      throw err;
-    }
-
-    const json = await resp.json();
-    const text = json?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('').trim();
-    if (!text) throw new Error('EMPTY_CANDIDATE');
-    return text;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-export async function generateVortexResponse(req: LlmRequest): Promise<LlmResponse> {
-  const startedAt = Date.now();
-  if (req.forceOffline) return runOfflineQwen(req, startedAt);
-
-  const geminiKeys = (await getAllGeminiKeys()).map((k) => k.trim()).filter(Boolean);
-  const tier: Exclude<TaskTier, 'offline'> = req.imageBase64
-    ? 'vision'
-    : !req.tier || req.tier === 'offline'
-      ? 'reasoning'
-      : req.tier;
-  const models = MODEL_CHAINS[tier];
-
-  if (geminiKeys.length === 0) return runOfflineQwen(req, startedAt);
-
-  for (const model of models) {
-    for (let i = 0; i < geminiKeys.length; i++) {
-      const key = geminiKeys[i];
-      if (!isKeyAvailable(key)) continue;
-
-      try {
-        const text = await callGeminiEndpoint(key, model, req);
-        req.onToken?.(text);
-        return {
-          text,
-          modelUsed: model,
-          keyIndexUsed: i + 1,
-          isOffline: false,
-          latencyMs: Date.now() - startedAt,
-        };
-      } catch (err: any) {
-        const status = err?.status || 0;
-        const raw = String(err?.raw || err?.message || '');
-        if (status === 400 || status === 403) {
-          if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED')) deadKeys.add(key);
-          continue;
+        try {
+          const result = await streamGeminiSseSingleAttempt(
+            key,
+            modelId,
+            options.messages,
+            options.systemInstruction,
+            (delta) => {
+              rawAccumulated += delta;
+              const now = Date.now();
+              if (now - lastEmitAt >= 45) {
+                lastEmitAt = now;
+                const formatted = stripComments ? stripCommentsFromFencedCode(rawAccumulated) : rawAccumulated;
+                options.onToken(formatted, modelId);
+              }
+            }
+          );
+          keyCursor = idx;
+          const finalClean = stripComments ? stripCommentsFromFencedCode(result) : result;
+          options.onToken(finalClean, modelId);
+          return { text: finalClean, modelUsed: modelId };
+        } catch {
+          keyCursor = (idx + 1) % keys.length;
         }
-        if (status === 429) {
-          markKeyRateLimited(key, raw.toLowerCase().includes('perday') || raw.toLowerCase().includes('daily'));
-          continue;
-        }
-        if (status === 404) break;
-        await new Promise((r) => setTimeout(r, 350));
       }
     }
   }
 
-  return runOfflineQwen(req, startedAt);
+  const offlineText = await runOfflineQwenGguf(
+    options.messages,
+    options.systemInstruction,
+    (acc) => {
+      const formatted = stripComments ? stripCommentsFromFencedCode(acc) : acc;
+      options.onToken(formatted, 'qwen2.5-coder-1.5b');
+    }
+  );
+  const finalOffline = stripComments ? stripCommentsFromFencedCode(offlineText) : offlineText;
+  options.onToken(finalOffline, 'qwen2.5-coder-1.5b');
+  return { text: finalOffline, modelUsed: 'qwen2.5-coder-1.5b' };
 }
-
-export async function generateVortexEmbedding(text: string): Promise<number[]> {
-  const keys = (await getAllGeminiKeys()).filter(isKeyAvailable);
-  for (const key of keys) {
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent?key=${encodeURIComponent(key)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: 'models/gemini-embedding-001',
-          content: { parts: [{ text: text.slice(0, 4000) }] },
-          outputDimensionality: 64,
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const values = data?.embedding?.values;
-        if (Array.isArray(values) && values.length > 0) return values;
-      }
-    } catch {}
-  }
-  const vec = new Array(64).fill(0);
-  for (let i = 0; i < text.length; i++) {
-    vec[i % 64] = (vec[i % 64] + text.charCodeAt(i) / 255) % 1;
-  }
-  return vec;
-}
-
-export const vortexLlmRouter = {
-  generate: generateVortexResponse,
-  generateResponse: generateVortexResponse,
-  routeRequest: generateVortexResponse,
-  chat: generateVortexResponse,
-  embed: generateVortexEmbedding,
-};

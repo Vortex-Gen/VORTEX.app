@@ -1,500 +1,585 @@
 package com.vortex.app
 
+import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.text.method.ScrollingMovementMethod
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.LinearInterpolator
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.FrameLayout
-import android.animation.ValueAnimator
-import android.content.res.Resources
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Path
-import android.os.Handler
-import android.os.Looper
-import java.util.Random
+import androidx.core.app.NotificationCompat
+import com.facebook.react.ReactApplication
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.modules.core.DeviceEventManagerModule
+import kotlin.math.abs
+import kotlin.math.sin
 
 class VortexFloatingService : Service() {
 
-    private var windowManager: WindowManager? = null
-    private var floatView: FrameLayout? = null
-    private var bottomSheetView: LinearLayout? = null
-    private var waveformCanvasView: WaveformCanvasView? = null
-    private var streamingResponseView: TextView? = null
-    private var layoutParams: WindowManager.LayoutParams? = null
-    private var bottomSheetParams: WindowManager.LayoutParams? = null
-
-    private var initialX = 0
-    private var initialY = 0
-    private var initialTouchX = 0f
-    private var initialTouchY = 0f
-    private var isDragging = false
-    private var pulseAnimator: ValueAnimator? = null
-    private var isExpanded = false
-    private val handler = Handler(Looper.getMainLooper())
-    private var streamingRunnable: Runnable? = null
+    private lateinit var windowManager: WindowManager
+    private var orbView: View? = null
+    private var sheetContainer: LinearLayout? = null
+    private var orbParams: WindowManager.LayoutParams? = null
+    private var sheetParams: WindowManager.LayoutParams? = null
+    private var waveformView: WaveformBarsView? = null
+    private var waveformAnimator: ValueAnimator? = null
+    private var isStealthMode = false
+    private var isSheetVisible = false
 
     companion object {
-        private const val CHANNEL_ID = "vortex_floating_channel"
-        private const val NOTIFICATION_ID = 1337
+        private const val CHANNEL_ID = "vortex_overlay_channel"
+        private const val NOTIF_ID = 5011
+        private const val ACTION_SHOW_HUD_RESULT = "com.vortex.app.ACTION_SHOW_HUD_RESULT"
+        private const val ACTION_KEEP_AWAKE = "com.vortex.app.ACTION_KEEP_AWAKE"
+        private const val ACTION_OPEN_SHEET = "ACTION_OPEN_SHEET"
+        private val mainHandler = Handler(Looper.getMainLooper())
+        @Volatile private var activeInstance: VortexFloatingService? = null
+        private var statusBadgeView: TextView? = null
+        private var streamBodyView: TextView? = null
+        private var wakeLock: android.os.PowerManager.WakeLock? = null
+
+        @JvmStatic
+        fun openOverlayFromWakeword(context: Context) {
+            mainHandler.post {
+                val inst = activeInstance
+                if (inst != null) {
+                    inst.expandToBottomSheet("Listening...")
+                } else {
+                    val intent = Intent(context, VortexFloatingService::class.java)
+                    intent.action = "ACTION_OPEN_SHEET"
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(intent)
+                    } else {
+                        context.startService(intent)
+                    }
+                }
+            }
+        }
+
+        @JvmStatic
+        fun updateSheetContent(streamingText: String, state: String) {
+            mainHandler.post {
+                statusBadgeView?.text = state.uppercase()
+                if (streamingText.isNotEmpty()) {
+                    streamBodyView?.text = streamingText
+                }
+            }
+        }
+
+        @JvmStatic
+        fun collapseToOrb() {
+            mainHandler.post {
+                activeInstance?.hideBottomSheet()
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
-        try {
-            startForegroundServiceNotification()
-            initializeWindowManager()
-            createFloatingView()
-            setupTouchListener()
-            startPulseAnimation()
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+        activeInstance = this
+        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        createNotificationChannel()
+        startForeground(NOTIF_ID, buildNotification())
+        setupOrbView()
+        setupBottomSheetView()
     }
 
-    private fun startForegroundServiceNotification() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val channel = NotificationChannel(
-                    CHANNEL_ID,
-                    "Vortex Floating Service",
-                    NotificationManager.IMPORTANCE_LOW
-                ).apply {
-                    description = "Active overlay for Vortex Assistant"
-                    enableLights(false)
-                    enableVibration(false)
-                }
-                val manager = getSystemService(NotificationManager::class.java)
-                manager?.createNotificationChannel(channel)
-
-                val notification = Notification.Builder(this, CHANNEL_ID)
-                    .setContentTitle("Vortex Active")
-                    .setContentText("Floating overlay is running")
-                    .setSmallIcon(android.R.drawable.ic_menu_compass)
-                    .build()
-
-                startForeground(NOTIFICATION_ID, notification)
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        isStealthMode = intent?.getBooleanExtra("stealthMode", false) ?: isStealthMode
+        orbView?.alpha = if (isStealthMode) 0.20f else 0.40f
+        
+        when (intent?.action) {
+            ACTION_OPEN_SHEET -> expandToBottomSheet("Listening...")
+            ACTION_SHOW_HUD_RESULT -> {
+                val text = intent.getStringExtra("resultText") ?: ""
+                expandToBottomSheet("RESULT")
+                updateSheetContent(text, "RESULT")
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-    }
-
-    private fun initializeWindowManager() {
-        try {
-            windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-            floatView = FrameLayout(this).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#E60A0D14"))
-                    setStroke(3, Color.parseColor("#00F0FF"))
-                }
-                alpha = 0.9f
-            }
-
-            val density = Resources.getSystem().displayMetrics.density
-            val size = (56 * density).toInt()
-
-            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                WindowManager.LayoutParams.TYPE_PHONE
-            }
-
-            layoutParams = WindowManager.LayoutParams(
-                size,
-                size,
-                type,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or 
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.TOP or Gravity.START
-                x = 50
-                y = 300
-            }
-
-            windowManager?.addView(floatView, layoutParams)
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-    }
-
-    private fun createFloatingView() {
-        try {
-            val density = Resources.getSystem().displayMetrics.density
-            val innerCircle = FrameLayout(this).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#3300F0FF"))
+            ACTION_KEEP_AWAKE -> {
+                val enabled = intent.getBooleanExtra("enabled", true)
+                if (enabled) {
+                    acquireWakeLock()
+                } else {
+                    releaseWakeLock()
                 }
             }
-            val innerParams = FrameLayout.LayoutParams(
-                (32 * density).toInt(),
-                (32 * density).toInt(),
-                Gravity.CENTER
-            )
-            floatView?.addView(innerCircle, innerParams)
-        } catch (e: Exception) {
-            e.printStackTrace()
+        }
+        return START_STICKY
+    }
+
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        wakeLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "VORTEX::KeepAwake").apply {
+            acquire(10 * 60 * 1000L) // 10 mins fallback
         }
     }
 
-    private fun setupTouchListener() {
-        floatView?.setOnTouchListener(object : View.OnTouchListener {
-            private var touchStartTime = 0L
+    private fun releaseWakeLock() {
+        if (wakeLock?.isHeld == true) {
+            wakeLock?.release()
+        }
+        wakeLock = null
+    }
 
-            override fun onTouch(v: View, event: MotionEvent): Boolean {
-                try {
-                    when (event.action) {
-                        MotionEvent.ACTION_DOWN -> {
-                            initialX = layoutParams?.x ?: 0
-                            initialY = layoutParams?.y ?: 0
-                            initialTouchX = event.rawX
-                            initialTouchY = event.rawY
-                            touchStartTime = System.currentTimeMillis()
-                            isDragging = false
-                            return true
-                        }
-                        MotionEvent.ACTION_MOVE -> {
-                            val deltaX = (event.rawX - initialTouchX).toInt()
-                            val deltaY = (event.rawY - initialTouchY).toInt()
-                            if (Math.abs(deltaX) > 10 || Math.abs(deltaY) > 10) {
-                                isDragging = true
-                            }
-                            layoutParams?.let { params ->
-                                params.x = initialX + deltaX
-                                params.y = initialY + deltaY
-                                try {
-                                    windowManager?.updateViewLayout(floatView, params)
-                                } catch (e: Exception) {
-                                    e.printStackTrace()
-                                }
-                            }
-                            return true
-                        }
-                        MotionEvent.ACTION_UP -> {
-                            if (!isDragging && (System.currentTimeMillis() - touchStartTime) < 200) {
-                                toggleBottomSheet()
-                            } else {
-                                snapToEdge()
-                            }
-                            return true
-                        }
+    private fun dp(value: Int): Int {
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            resources.displayMetrics
+        ).toInt()
+    }
+
+    private fun overlayWindowType(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupOrbView() {
+        if (orbView != null) return
+        val size = dp(48)
+        val capsule = object : View(this) {
+            private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#0A0D14")
+            }
+            private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = dp(2).toFloat()
+                shader = LinearGradient(
+                    0f, 0f, size.toFloat(), size.toFloat(),
+                    Color.parseColor("#38BDF8"),
+                    Color.parseColor("#818CF8"),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#38BDF8")
+            }
+
+            override fun onDraw(canvas: Canvas) {
+                val cx = width / 2f
+                val cy = height / 2f
+                val r = (width / 2f) - dp(2)
+                canvas.drawCircle(cx, cy, r, bgPaint)
+                canvas.drawCircle(cx, cy, r, ringPaint)
+                canvas.drawCircle(cx, cy, dp(6).toFloat(), corePaint)
+            }
+        }
+        capsule.alpha = if (isStealthMode) 0.20f else 0.40f
+
+        val params = WindowManager.LayoutParams(
+            size,
+            size,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        params.gravity = Gravity.TOP or Gravity.START
+        params.x = 0
+        params.y = dp(240)
+
+        var initialX = 0
+        var initialY = 0
+        var initialTouchX = 0f
+        var initialTouchY = 0f
+        var moved = false
+
+        capsule.setOnTouchListener { _, event ->
+            val screenWidth = resources.displayMetrics.widthPixels
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    initialX = params.x
+                    initialY = params.y
+                    initialTouchX = event.rawX
+                    initialTouchY = event.rawY
+                    moved = false
+                    capsule.alpha = 0.90f
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - initialTouchX).toInt()
+                    val dy = (event.rawY - initialTouchY).toInt()
+                    if (abs(dx) > 8 || abs(dy) > 8) moved = true
+                    params.x = (initialX + dx).coerceIn(0, screenWidth - size)
+                    params.y = (initialY + dy).coerceAtLeast(dp(32))
+                    windowManager.updateViewLayout(capsule, params)
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    capsule.alpha = if (isStealthMode) 0.20f else 0.40f
+                    if (!moved) {
+                        VortexVoiceEngine.enterCommandCapture()
+                        expandToBottomSheet("Listening...")
+                    } else {
+                        params.x = if (params.x + size / 2 < screenWidth / 2) 0 else screenWidth - size
+                        windowManager.updateViewLayout(capsule, params)
                     }
-                } catch (e: Exception) {
-                    e.printStackTrace()
+                    true
                 }
-                return false
+                else -> false
             }
+        }
+
+        orbParams = params
+        orbView = capsule
+        windowManager.addView(capsule, params)
+    }
+
+    private fun setupBottomSheetView() {
+        if (sheetContainer != null) return
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(12), dp(18), dp(18))
+            val radius = dp(24).toFloat()
+            background = GradientDrawable().apply {
+                setColor(0xEB0A0D14.toInt())
+                cornerRadii = floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), 0x4438BDF8)
+            }
+        }
+
+        val handle = View(this).apply {
+            background = GradientDrawable().apply {
+                setColor(0x5594A3B8)
+                cornerRadius = dp(3).toFloat()
+            }
+        }
+        val handleParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(10)
+        }
+        root.addView(handle, handleParams)
+
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleText = TextView(this).apply {
+            text = "VORTEX"
+            setTextColor(Color.parseColor("#F8FAFC"))
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.12f
+        }
+        val badge = TextView(this).apply {
+            text = "READY"
+            setTextColor(Color.parseColor("#38BDF8"))
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(10), dp(3), dp(10), dp(3))
+            background = GradientDrawable().apply {
+                setColor(0x2238BDF8)
+                cornerRadius = dp(12).toFloat()
+            }
+        }
+        statusBadgeView = badge
+        val spacer = View(this)
+        val closeBtn = TextView(this).apply {
+            text = "CLOSE"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 11f
+            setPadding(dp(10), dp(4), dp(4), dp(4))
+            setOnClickListener { hideBottomSheet() }
+        }
+        headerRow.addView(titleText)
+        headerRow.addView(badge, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = dp(10)
         })
-    }
+        headerRow.addView(spacer, LinearLayout.LayoutParams(0, 1, 1f))
+        headerRow.addView(closeBtn)
+        root.addView(headerRow)
 
-    private fun snapToEdge() {
-        try {
-            val screenWidth = Resources.getSystem().displayMetrics.widthPixels
-            val currentX = layoutParams?.x ?: 0
-            val midPoint = screenWidth / 2
-            val targetX = if (currentX < midPoint) 20 else screenWidth - (floatView?.width ?: 140) - 20
+        val wave = WaveformBarsView(this)
+        waveformView = wave
+        root.addView(wave, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(34)).apply {
+            topMargin = dp(10)
+            bottomMargin = dp(8)
+        })
 
-            layoutParams?.let { params ->
-                val animator = ValueAnimator.ofInt(params.x, targetX).apply {
-                    duration = 250
-                    addUpdateListener { animation ->
-                        try {
-                            params.x = animation.animatedValue as Int
-                            windowManager?.updateViewLayout(floatView, params)
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        }
-                    }
-                }
-                animator.start()
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        val bodyText = TextView(this).apply {
+            text = "Say a command or tap a quick action below..."
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 14f
+            maxLines = 8
+            isVerticalScrollBarEnabled = true
+            movementMethod = ScrollingMovementMethod()
         }
-    }
+        streamBodyView = bodyText
+        root.addView(bodyText, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(12)
+        })
 
-    private fun startPulseAnimation() {
-        try {
-            pulseAnimator = ValueAnimator.ofFloat(0.9f, 1.0f).apply {
-                duration = 1200
-                repeatMode = ValueAnimator.REVERSE
-                repeatCount = ValueAnimator.INFINITE
-                addUpdateListener { animation ->
-                    try {
-                        val scale = animation.animatedValue as Float
-                        floatView?.scaleX = scale
-                        floatView?.scaleY = scale
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                    }
-                }
-                start()
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        val chipsScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
         }
-    }
-
-    private fun toggleBottomSheet() {
-        try {
-            if (isExpanded) {
-                hideBottomSheet()
-            } else {
-                showBottomSheet()
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        val chipsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
         }
-    }
-
-    private fun showBottomSheet() {
-        if (bottomSheetView != null) return
-        try {
-            val density = Resources.getSystem().displayMetrics.density
-            val screenHeight = Resources.getSystem().displayMetrics.heightPixels
-            val sheetHeight = (screenHeight * 0.55).toInt()
-
-            bottomSheetView = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
+        val chipLabels = listOf("Copy", "Inject", "Read Screen", "Doubt Lens", "Expand")
+        for (label in chipLabels) {
+            val chip = TextView(this).apply {
+                text = label
+                setTextColor(Color.parseColor("#F8FAFC"))
+                textSize = 12f
+                setPadding(dp(14), dp(7), dp(14), dp(7))
                 background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadii = floatArrayOf(24f * density, 24f * density, 24f * density, 24f * density, 0f, 0f, 0f, 0f)
-                    setColor(Color.parseColor("#EE0A0D14"))
-                    setStroke(2, Color.parseColor("#00F0FF"))
+                    setColor(0x1E38BDF8)
+                    cornerRadius = dp(16).toFloat()
+                    setStroke(dp(1), 0x4438BDF8)
                 }
-                setPadding((16 * density).toInt(), (16 * density).toInt(), (16 * density).toInt(), (16 * density).toInt())
+                setOnClickListener { handleQuickChip(label) }
             }
-
-            val titleView = TextView(this).apply {
-                text = "VORTEX ASSISTANT"
-                setTextColor(Color.parseColor("#00F0FF"))
-                textSize = 16f
-                setTypeface(null, android.graphics.Typeface.BOLD)
-            }
-            bottomSheetView?.addView(titleView)
-
-            val statusView = TextView(this).apply {
-                text = "Listening for context..."
-                setTextColor(Color.parseColor("#A0AEC0"))
-                textSize = 14f
-                setPadding(0, (8 * density).toInt(), 0, (8 * density).toInt())
-            }
-            bottomSheetView?.addView(statusView)
-
-            waveformCanvasView = WaveformCanvasView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    (60 * density).toInt()
-                )
-            }
-            bottomSheetView?.addView(waveformCanvasView)
-
-            streamingResponseView = TextView(this).apply {
-                text = "Analyzing screen context and preparing neural inference..."
-                setTextColor(Color.WHITE)
-                textSize = 13f
-                setPadding(0, (8 * density).toInt(), 0, (12 * density).toInt())
-                maxLines = 6
-            }
-            bottomSheetView?.addView(streamingResponseView)
-
-            val actionsLayout = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            }
-
-            val readScreenBtn = TextView(this).apply {
-                text = "Read Screen"
-                setTextColor(Color.WHITE)
-                setBackgroundColor(Color.parseColor("#2200F0FF"))
-                setPadding((12 * density).toInt(), (8 * density).toInt(), (12 * density).toInt(), (8 * density).toInt())
-                setOnClickListener {
-                    triggerStreamingSimulation()
-                }
-            }
-            actionsLayout.addView(readScreenBtn)
-
-            val closeBtn = TextView(this).apply {
-                text = "Dismiss"
-                setTextColor(Color.parseColor("#FF5C5C"))
-                setBackgroundColor(Color.parseColor("#22FF5C5C"))
-                setPadding((12 * density).toInt(), (8 * density).toInt(), (12 * density).toInt(), (8 * density).toInt())
-                setOnClickListener {
-                    hideBottomSheet()
-                }
-            }
-            val closeParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginStart = (12 * density).toInt()
-            }
-            actionsLayout.addView(closeBtn, closeParams)
-
-            bottomSheetView?.addView(actionsLayout)
-
-            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                WindowManager.LayoutParams.TYPE_PHONE
-            }
-
-            bottomSheetParams = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                sheetHeight,
-                type,
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            }
-
-            windowManager?.addView(bottomSheetView, bottomSheetParams)
-            isExpanded = true
-            waveformCanvasView?.startAnimation()
-            triggerStreamingSimulation()
-        } catch (e: Exception) {
-            e.printStackTrace()
+            chipsRow.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                rightMargin = dp(8)
+            })
         }
+        chipsScroll.addView(chipsRow)
+        root.addView(chipsScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(10)
+        })
+
+        val inputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(4), dp(8), dp(4))
+            background = GradientDrawable().apply {
+                setColor(0xFF111827.toInt())
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), 0x3394A3B8)
+            }
+        }
+        val inputBox = EditText(this).apply {
+            hint = "Ask VORTEX anything..."
+            setHintTextColor(Color.parseColor("#64748B"))
+            setTextColor(Color.parseColor("#F8FAFC"))
+            textSize = 14f
+            background = null
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setSingleLine(true)
+        }
+        val sendBtn = TextView(this).apply {
+            text = "SEND"
+            setTextColor(Color.parseColor("#0A0D14"))
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#38BDF8"))
+                cornerRadius = dp(14).toFloat()
+            }
+            setOnClickListener {
+                val query = inputBox.text.toString().trim()
+                if (query.isNotEmpty()) {
+                    inputBox.setText("")
+                    statusBadgeView?.text = "THINKING"
+                    streamBodyView?.text = query
+                    emitJsOverlayEvent("SUBMIT_QUERY", query)
+                }
+            }
+        }
+        inputRow.addView(inputBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        inputRow.addView(sendBtn)
+        root.addView(inputRow)
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        )
+        params.gravity = Gravity.BOTTOM
+        params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+
+        sheetContainer = root
+        sheetParams = params
     }
 
-    private fun triggerStreamingSimulation() {
-        try {
-            streamingRunnable?.let { handler.removeCallbacks(it) }
-            val sampleText = "VORTEX v5.0 Active Engine Connected. Processing current view hierarchy, optimizing memory constraints for Redmi Note 9 Pro, and initializing local Qwen-1.5B neural stream execution..."
-            var currentIndex = 0
-            streamingResponseView?.text = ""
-
-            streamingRunnable = object : Runnable {
-                override fun run() {
-                    try {
-                        if (currentIndex <= sampleText.length) {
-                            streamingResponseView?.text = sampleText.substring(0, currentIndex)
-                            currentIndex += 3
-                            handler.postDelayed(this, 40)
-                        }
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                    }
-                }
-            }
-            streamingRunnable?.let { handler.post(it) }
-        } catch (e: Exception) {
-            e.printStackTrace()
+    private fun expandToBottomSheet(initialState: String) {
+        val sheet = sheetContainer ?: return
+        val params = sheetParams ?: return
+        statusBadgeView?.text = initialState.uppercase()
+        if (!isSheetVisible) {
+            orbView?.visibility = View.GONE
+            windowManager.addView(sheet, params)
+            isSheetVisible = true
+            startWaveAnimation()
         }
     }
 
     private fun hideBottomSheet() {
-        try {
-            streamingRunnable?.let { handler.removeCallbacks(it) }
-            waveformCanvasView?.stopAnimation()
-            if (bottomSheetView != null) {
-                windowManager?.removeView(bottomSheetView)
-                bottomSheetView = null
-                bottomSheetParams = null
-                waveformCanvasView = null
-                streamingResponseView = null
-            }
-            isExpanded = false
-        } catch (e: Exception) {
-            e.printStackTrace()
+        val sheet = sheetContainer ?: return
+        if (isSheetVisible) {
+            waveformAnimator?.cancel()
+            waveformAnimator = null
+            windowManager.removeView(sheet)
+            isSheetVisible = false
+            orbView?.visibility = View.VISIBLE
         }
+    }
+
+    private fun handleQuickChip(label: String) {
+        when (label) {
+            "Copy" -> {
+                val content = streamBodyView?.text?.toString() ?: ""
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                val clip = android.content.ClipData.newPlainText("Vortex Result", content)
+                clipboard.setPrimaryClip(clip)
+                statusBadgeView?.text = "COPIED"
+            }
+            "Read Screen" -> {
+                statusBadgeView?.text = "READING SCREEN"
+                val tree = VortexAccessibilityService.instance?.captureHierarchyJson() ?: "{}"
+                emitJsOverlayEvent("READ_SCREEN", tree)
+            }
+            "Doubt Lens" -> {
+                statusBadgeView?.text = "DOUBT LENS"
+                val tree = VortexAccessibilityService.instance?.captureHierarchyJson() ?: "{}"
+                emitJsOverlayEvent("DOUBT_LENS", tree)
+            }
+            "Inject" -> {
+                val content = streamBodyView?.text?.toString() ?: ""
+                val injected = VortexAccessibilityService.instance?.injectTextIntoFocusedNode(content) ?: false
+                statusBadgeView?.text = if (injected) "INJECTED" else "NO FOCUS FIELD"
+            }
+            "Expand" -> {
+                hideBottomSheet()
+                val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+                launchIntent?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                if (launchIntent != null) startActivity(launchIntent)
+            }
+        }
+    }
+
+    private fun emitJsOverlayEvent(action: String, payload: String) {
+        try {
+            val reactApp = application as? ReactApplication ?: return
+            val ctx = reactApp.reactNativeHost.reactInstanceManager.currentReactContext ?: return
+            if (ctx.hasActiveReactInstance()) {
+                val map = Arguments.createMap()
+                map.putString("action", action)
+                map.putString("payload", payload)
+                ctx.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                    .emit("onOverlayAction", map)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun startWaveAnimation() {
+        waveformAnimator?.cancel()
+        waveformAnimator = ValueAnimator.ofFloat(0f, 6.28318f).apply {
+            duration = 1100L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            addUpdateListener { anim ->
+                waveformView?.phase = anim.animatedValue as Float
+                waveformView?.invalidate()
+            }
+            start()
+        }
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "VORTEX Ambient Overlay",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val intent = packageManager.getLaunchIntentForPackage(packageName) ?: Intent()
+        val pi = PendingIntent.getActivity(
+            this,
+            5012,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("VORTEX Ambient OS Active")
+            .setContentText("Zero-beep wakeword & floating capsule ready")
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .build()
     }
 
     override fun onDestroy() {
-        super.onDestroy()
-        try {
-            pulseAnimator?.cancel()
-            hideBottomSheet()
-            if (floatView != null) {
-                windowManager?.removeView(floatView)
-                floatView = null
+        waveformAnimator?.cancel()
+        if (isSheetVisible && sheetContainer != null) {
+            try {
+                windowManager.removeView(sheetContainer)
+            } catch (_: Exception) {
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
         }
+        if (orbView != null) {
+            try {
+                windowManager.removeView(orbView)
+            } catch (_: Exception) {
+            }
+        }
+        activeInstance = null
+        super.onDestroy()
     }
 
-    private inner class WaveformCanvasView(context: android.content.Context) : View(context) {
-        private val paint = Paint().apply {
-            color = Color.parseColor("#00F0FF")
-            strokeWidth = 4f
-            style = Paint.Style.STROKE
-            isAntiAlias = true
+    private class WaveformBarsView(context: Context) : View(context) {
+        var phase: Float = 0f
+        private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#38BDF8")
         }
-        private val path = Path()
-        private val random = Random()
-        private val waveAmplitudes = FloatArray(16) { 0.2f }
-        private var isAnimating = false
-        private val animRunnable = object : Runnable {
-            override fun run() {
-                try {
-                    if (isAnimating) {
-                        for (i in waveAmplitudes.indices) {
-                            waveAmplitudes[i] = 0.1f + random.nextFloat() * 0.8f
-                        }
-                        invalidate()
-                        handler.postDelayed(this, 60)
-                    }
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
-            }
-        }
-
-        fun startAnimation() {
-            isAnimating = true
-            handler.post(animRunnable)
-        }
-
-        fun stopAnimation() {
-            isAnimating = false
-            handler.removeCallbacks(animRunnable)
-        }
+        private val rect = RectF()
 
         override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            try {
-                path.reset()
-                val w = width.toFloat()
-                val h = height.toFloat()
-                val centerY = h / 2f
-                val step = w / (waveAmplitudes.size - 1)
-
-                path.moveTo(0f, centerY)
-                for (i in waveAmplitudes.indices) {
-                    val x = i * step
-                    val y = centerY + (waveAmplitudes[i] * (h * 0.4f) * if (i % 2 == 0) 1f else -1f)
-                    if (i == 0) {
-                        path.moveTo(x, y)
-                    } else {
-                        path.lineTo(x, y)
-                    }
-                }
-                canvas.drawPath(path, paint)
-            } catch (e: Exception) {
-                e.printStackTrace()
+            val count = 14
+            val gap = width / (count * 2f + 1f)
+            val maxH = height.toFloat()
+            for (i in 0 until count) {
+                val wave = 0.25f + 0.75f * abs(sin(phase + i * 0.55f))
+                val barH = (maxH * wave).coerceAtLeast(6f)
+                val left = gap + i * (gap * 2f)
+                val top = (maxH - barH) / 2f
+                rect.set(left, top, left + gap, top + barH)
+                canvas.drawRoundRect(rect, gap / 2f, gap / 2f, barPaint)
             }
         }
     }

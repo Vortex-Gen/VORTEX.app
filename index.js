@@ -1,15 +1,17 @@
-import { AppRegistry } from 'react-native';
 import { registerRootComponent } from 'expo';
+import { AppRegistry, NativeModules } from 'react-native';
 import App from './App';
-import { generateVortexResponse, speakVortexReply } from './src/services/vortexLlmRouter';
+import { generateVortexStream } from './src/engines/vortexLlmRouter';
 
-AppRegistry.registerHeadlessTask('VortexMacroBackgroundTask', () => async (taskData) => {
-  const prompt = taskData?.macroPrompt;
-  if (!prompt) return;
-  try {
-    const res = await generateVortexResponse({ prompt });
-    await speakVortexReply(res.text);
-  } catch {}
+AppRegistry.registerHeadlessTask('VortexMacroHeadlessTask', () => async (taskData) => {
+  const macroId = taskData?.macroId || 'scheduled_macro';
+  const res = await generateVortexStream({
+    messages: [{ role: 'user', text: `Execute scheduled autonomous macro check for ID: ${macroId}` }],
+    onToken: () => {},
+  });
+  if (NativeModules.VortexBridge?.updateAssistantOverlay) {
+    await NativeModules.VortexBridge.updateAssistantOverlay(res.text, 'MACRO_DONE');
+  }
 });
 
 registerRootComponent(App);

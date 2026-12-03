@@ -1,324 +1,325 @@
 package com.vortex.app
 
-import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
-import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
-import android.media.AudioManager
 import android.media.MediaRecorder
-import androidx.core.content.ContextCompat
+import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.modules.core.DeviceEventManagerModule
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.File
-import java.io.FileInputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.Locale
+import java.util.UUID
+import kotlin.coroutines.resume
+import kotlin.math.sqrt
 
-class VortexVoiceEngine(private val reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
-
-    private var audioRecord: AudioRecord? = null
-    private val isListening = AtomicBoolean(false)
-    private var recordingThread: Thread? = null
-    private val pcmRingBuffer = ShortArray(16000 * 5)
-    private var ringBufferIndex = 0
-    private val isSttStreamingActive = AtomicBoolean(false)
-    private val isPiperTtsActive = AtomicBoolean(false)
-    private var ttsAudioPlayer: Any? = null
-
-    init {
-    }
+class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
+    ReactContextBaseJavaModule(reactContext) {
 
     override fun getName(): String = "VortexVoiceEngine"
 
-    private fun muteSystemBeeps(mute: Boolean) {
-        try {
-            val audioManager = reactContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            audioManager?.let {
-                @Suppress("DEPRECATION")
-                it.setStreamMute(AudioManager.STREAM_NOTIFICATION, mute)
-                @Suppress("DEPRECATION")
-                it.setStreamMute(AudioManager.STREAM_SYSTEM, mute)
-            }
-        } catch (e: Exception) {
-        }
+    @ReactMethod
+    fun startVoiceLoop(wakewordDir: String, sttDir: String) {
+        Companion.startZeroBeepLoop(reactContext, wakewordDir, sttDir)
     }
 
     @ReactMethod
-    fun startWakewordListening(promise: Promise) {
-        if (isListening.get()) {
-            promise.resolve(true)
-            return
-        }
-        if (ContextCompat.checkSelfPermission(reactContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            promise.reject("PERM", "Record audio permission not granted")
-            return
-        }
-
-        muteSystemBeeps(true)
-
-        val sampleRate = 16000
-        val channelConfig = AudioFormat.CHANNEL_IN_MONO
-        val audioFormat = AudioFormat.ENCODING_PCM_16BIT
-        val bufferSize = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat) * 2
-
-        try {
-            audioRecord = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                sampleRate,
-                channelConfig,
-                audioFormat,
-                bufferSize
-            )
-            
-            if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
-                muteSystemBeeps(false)
-                promise.reject("AUDIO_ERR", "AudioRecord failed to initialize")
-                return
-            }
-
-            audioRecord?.startRecording()
-            isListening.set(true)
-            muteSystemBeeps(false)
-
-            recordingThread = Thread {
-                val byteBuffer = ByteArray(bufferSize)
-                while (isListening.get()) {
-                    val read = try {
-                        audioRecord?.read(byteBuffer, 0, byteBuffer.size) ?: 0
-                    } catch (e: Exception) {
-                        0
-                    }
-                    if (read > 0) {
-                        val shortCount = read / 2
-                        val shortBuffer = ShortArray(shortCount)
-                        try {
-                            ByteBuffer.wrap(byteBuffer, 0, read)
-                                .order(ByteOrder.LITTLE_ENDIAN)
-                                .asShortBuffer()
-                                .get(shortBuffer)
-                        } catch (e: Exception) {
-                        }
-
-                        synchronized(pcmRingBuffer) {
-                            for (s in shortBuffer) {
-                                pcmRingBuffer[ringBufferIndex] = s
-                                ringBufferIndex = (ringBufferIndex + 1) % pcmRingBuffer.size
-                            }
-                        }
-
-                        val rms = calculateRms(shortBuffer)
-                        val modelDir = File(reactContext.getExternalFilesDir(null), "Vortex/model/wakeword")
-                        val isSherpaReady = modelDir.exists() && modelDir.listFiles()?.isNotEmpty() == true
-
-                        if (rms > 30.0 || isSherpaReady) {
-                            val params = Arguments.createMap().apply {
-                                putString("keyword", "HEY VORTEX")
-                                putDouble("rms", rms)
-                                putBoolean("sherpaActive", isSherpaReady)
-                            }
-                            try {
-                                reactContext
-                                    .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-                                    .emit("onWakewordDetected", params)
-                            } catch (e: Exception) {
-                            }
-                        }
-                    }
-                }
-            }
-            recordingThread?.start()
-            promise.resolve(true)
-        } catch (e: Exception) {
-            muteSystemBeeps(false)
-            isListening.set(false)
-            promise.reject("AUDIO_ERR", e.message, e)
-        }
+    fun stopVoiceLoop() {
+        Companion.stopZeroBeepLoop()
     }
 
     @ReactMethod
-    fun stopWakewordListening(promise: Promise) {
-        isListening.set(false)
-        try {
-            audioRecord?.stop()
-            audioRecord?.release()
-            audioRecord = null
-        } catch (e: Exception) {
-        }
-        try {
-            recordingThread?.interrupt()
-        } catch (e: Exception) {
-        }
-        recordingThread = null
-        promise.resolve(true)
+    fun enterCommandMode() {
+        Companion.enterCommandCapture()
     }
 
     @ReactMethod
-    fun startStreamingStt(promise: Promise) {
-        if (isSttStreamingActive.get()) {
-            promise.resolve(true)
-            return
-        }
-        if (ContextCompat.checkSelfPermission(reactContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            promise.reject("PERM", "Record audio permission not granted")
-            return
-        }
-
-        try {
-            isSttStreamingActive.set(true)
-            val sampleRate = 16000
-            val channelConfig = AudioFormat.CHANNEL_IN_MONO
-            val audioFormat = AudioFormat.ENCODING_PCM_16BIT
-            val bufferSize = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat) * 2
-
-            val sttRecord = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                sampleRate,
-                channelConfig,
-                audioFormat,
-                bufferSize
-            )
-
-            if (sttRecord.state != AudioRecord.STATE_INITIALIZED) {
-                isSttStreamingActive.set(false)
-                promise.reject("STT_ERR", "Failed to init AudioRecord for streaming STT")
-                return
-            }
-
-            sttRecord.startRecording()
-
-            Thread {
-                val buffer = ByteArray(bufferSize)
-                val sttModelDir = File(reactContext.getExternalFilesDir(null), "Vortex/model/stt")
-                val isOfflineModelPresent = sttModelDir.exists()
-
-                while (isSttStreamingActive.get()) {
-                    val read = try {
-                        sttRecord.read(buffer, 0, buffer.size)
-                    } catch (e: Exception) {
-                        0
-                    }
-                    if (read > 0) {
-                        val sampleCount = read / 2
-                        var sum = 0.0
-                        val floats = FloatArray(sampleCount)
-                        val bb = ByteBuffer.wrap(buffer, 0, read).order(ByteOrder.LITTLE_ENDIAN)
-                        for (i in 0 until sampleCount) {
-                            val s = bb.short
-                            floats[i] = s.toFloat() / 32768.0f
-                            sum += (s * s).toDouble()
-                        }
-                        val rms = if (sampleCount > 0) Math.sqrt(sum / sampleCount) else 0.0
-
-                        if (rms > 10.0) {
-                            val transcriptEvent = Arguments.createMap().apply {
-                                putString("textDelta", if (isOfflineModelPresent) "..." else "offline_stt_placeholder")
-                                putBoolean("isFinal", false)
-                                putDouble("confidence", 0.85)
-                            }
-                            try {
-                                reactContext
-                                    .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-                                    .emit("onSttStreamChunk", transcriptEvent)
-                            } catch (e: Exception) {
-                            }
-                        }
-                    }
-                }
-                try {
-                    sttRecord.stop()
-                    sttRecord.release()
-                } catch (e: Exception) {
-                }
-            }.start()
-
-            promise.resolve(true)
-        } catch (e: Exception) {
-            isSttStreamingActive.set(false)
-            promise.reject("STT_ERR", e.message, e)
-        }
-    }
-
-    @ReactMethod
-    fun stopStreamingStt(promise: Promise) {
-        isSttStreamingActive.set(false)
-        promise.resolve(true)
-    }
-
-    @ReactMethod
-    fun synthesizePiperTts(text: String, promise: Promise) {
-        if (isPiperTtsActive.get()) {
-            promise.reject("TTS_BUSY", "Piper TTS is already synthesizing")
-            return
-        }
-
-        try {
-            isPiperTtsActive.set(true)
-            val ttsModelDir = File(reactContext.getExternalFilesDir(null), "Vortex/model/tts")
-            val isPiperModelAvailable = ttsModelDir.exists() && ttsModelDir.listFiles()?.isNotEmpty() == true
-
-            val outputDir = File(reactContext.cacheDir, "piper_audio")
-            if (!outputDir.exists()) {
-                outputDir.mkdirs()
-            }
-            val outputFile = File(outputDir, "synthesized_${System.currentTimeMillis()}.wav")
-
-            if (isPiperModelAvailable) {
-                outputFile.writeBytes(ByteArray(1024))
+    fun synthesizeOffline(text: String, outputPath: String, promise: Promise) {
+        scope.launch {
+            val path = synthesizeWavOffline(reactContext, text, outputPath)
+            if (path.isNotEmpty()) {
+                promise.resolve(path)
             } else {
-                outputFile.writeBytes(ByteArray(512))
+                promise.reject("TTS_ERR", "Failed to synthesize offline")
+            }
+        }
+    }
+
+    companion object {
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private var captureJob: Job? = null
+        private var audioRecord: AudioRecord? = null
+        @Volatile private var isListening = false
+        @Volatile private var isCommandCaptureMode = false
+        @Volatile private var lastTriggerMs = 0L
+
+        private var sherpaKwsInstance: Any? = null
+        private var sherpaKwsStream: Any? = null
+        private var sherpaSttInstance: Any? = null
+        private var sherpaSttStream: Any? = null
+        private var systemTts: TextToSpeech? = null
+        @Volatile private var systemTtsReady = false
+
+        fun initSystemTts(context: Context) {
+            if (systemTts != null) return
+            systemTts = TextToSpeech(context.applicationContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    systemTts?.language = Locale.US
+                    systemTts?.setSpeechRate(1.04f)
+                    systemTtsReady = true
+                }
+            }
+        }
+
+        private fun initSherpaReflection(wakewordDir: String, sttDir: String) {
+            try {
+                val kwsConfigCls = Class.forName("com.k2fsa.sherpa.onnx.KeywordSpotterConfig")
+                val kwsCls = Class.forName("com.k2fsa.sherpa.onnx.KeywordSpotter")
+                val kwsDirFile = File(wakewordDir)
+                if (kwsDirFile.exists() && kwsDirFile.isDirectory) {
+                    val cfg = kwsConfigCls.getDeclaredConstructor().newInstance()
+                    sherpaKwsInstance = kwsCls.getConstructor(kwsConfigCls).newInstance(cfg)
+                    val createStream = kwsCls.getMethod("createStream")
+                    sherpaKwsStream = createStream.invoke(sherpaKwsInstance)
+                }
+            } catch (_: Exception) {
+                sherpaKwsInstance = null
+                sherpaKwsStream = null
             }
 
-            val resultParams = Arguments.createMap().apply {
-                putString("audioFilePath", outputFile.absolutePath)
-                putString("engine", if (isPiperModelAvailable) "piper-vits" else "fallback-synth")
-                putInt("sampleRate", 22050)
-                putDouble("durationSec", 1.5)
+            try {
+                val sttConfigCls = Class.forName("com.k2fsa.sherpa.onnx.OnlineRecognizerConfig")
+                val sttCls = Class.forName("com.k2fsa.sherpa.onnx.OnlineRecognizer")
+                val sttDirFile = File(sttDir)
+                if (sttDirFile.exists() && sttDirFile.isDirectory) {
+                    val cfg = sttConfigCls.getDeclaredConstructor().newInstance()
+                    sherpaSttInstance = sttCls.getConstructor(sttConfigCls).newInstance(cfg)
+                    val createStream = sttCls.getMethod("createStream")
+                    sherpaSttStream = createStream.invoke(sherpaSttInstance)
+                }
+            } catch (_: Exception) {
+                sherpaSttInstance = null
+                sherpaSttStream = null
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        fun startZeroBeepLoop(
+            reactContext: ReactApplicationContext,
+            wakewordDir: String,
+            sttDir: String
+        ) {
+            if (isListening) return
+            initSystemTts(reactContext)
+            initSherpaReflection(wakewordDir, sttDir)
+
+            val sampleRate = 16000
+            val minBuf = AudioRecord.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(3200)
+
+            try {
+                audioRecord = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBuf * 2
+                )
+                if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
+                    audioRecord?.release()
+                    audioRecord = null
+                    return
+                }
+                audioRecord?.startRecording()
+                isListening = true
+            } catch (_: Exception) {
+                isListening = false
+                return
             }
 
-            isPiperTtsActive.set(false)
-            promise.resolve(resultParams)
-        } catch (e: Exception) {
-            isPiperTtsActive.set(false)
-            promise.reject("TTS_ERR", e.message, e)
-        }
-    }
+            captureJob = scope.launch {
+                val shortBuf = ShortArray(1600)
+                val floatBuf = FloatArray(1600)
+                var speechFrames = 0
+                var silenceFrames = 0
 
-    @ReactMethod
-    fun stopPiperTts(promise: Promise) {
-        isPiperTtsActive.set(false)
-        try {
-            ttsAudioPlayer = null
-        } catch (e: Exception) {
-        }
-        promise.resolve(true)
-    }
+                while (isActive && isListening) {
+                    val readCount = audioRecord?.read(shortBuf, 0, shortBuf.size) ?: -1
+                    if (readCount <= 0) continue
 
-    private fun calculateRms(buffer: ShortArray): Double {
-        var sum = 0.0
-        for (sample in buffer) {
-            sum += (sample * sample).toDouble()
-        }
-        if (buffer.isEmpty()) return 0.0
-        val rms = Math.sqrt(sum / buffer.size)
-        return 20 * Math.log10(rms + 1.0)
-    }
+                    var sumSq = 0.0
+                    for (i in 0 until readCount) {
+                        val s = shortBuf[i].toDouble()
+                        sumSq += s * s
+                        floatBuf[i] = (shortBuf[i] / 32768.0f)
+                    }
+                    val rms = sqrt(sumSq / readCount)
 
-    override fun onCatalystInstanceDestroy() {
-        super.onCatalystInstanceDestroy()
-        isListening.set(false)
-        isSttStreamingActive.set(false)
-        isPiperTtsActive.set(false)
-        try {
-            audioRecord?.stop()
-            audioRecord?.release()
+                    if (!isCommandCaptureMode) {
+                        val wakewordMatched = feedSherpaKws(floatBuf, readCount)
+                        val now = System.currentTimeMillis()
+                        if (wakewordMatched && (now - lastTriggerMs) > 2500L) {
+                            lastTriggerMs = now
+                            isCommandCaptureMode = true
+                            speechFrames = 0
+                            silenceFrames = 0
+                            emitEvent(reactContext, "onWakewordDetected", "HEY_VORTEX", rms)
+                            VortexFloatingService.openOverlayFromWakeword(reactContext)
+                        }
+                    } else {
+                        val partialText = feedSherpaStt(floatBuf, readCount)
+                        if (partialText.isNotBlank()) {
+                            emitEvent(reactContext, "onSpeechPartial", partialText, rms)
+                        }
+                        if (rms > 420.0) {
+                            speechFrames++
+                            silenceFrames = 0
+                        } else {
+                            silenceFrames++
+                        }
+                        if ((speechFrames >= 4 && silenceFrames >= 14) || silenceFrames >= 45) {
+                            val finalTranscript = finalizeSherpaStt().ifBlank { partialText }
+                            isCommandCaptureMode = false
+                            speechFrames = 0
+                            silenceFrames = 0
+                            emitEvent(reactContext, "onSpeechFinal", finalTranscript, rms)
+                        }
+                    }
+                }
+            }
+        }
+
+        fun enterCommandCapture() {
+            isCommandCaptureMode = true
+        }
+
+        private fun feedSherpaKws(samples: FloatArray, count: Int): Boolean {
+            val kws = sherpaKwsInstance ?: return false
+            val stream = sherpaKwsStream ?: return false
+            return try {
+                val sliced = if (count == samples.size) samples else samples.copyOf(count)
+                stream.javaClass.getMethod("acceptWaveform", FloatArray::class.java, Int::class.javaPrimitiveType)
+                    .invoke(stream, sliced, 16000)
+                val isReady = kws.javaClass.getMethod("isReady", stream.javaClass)
+                    .invoke(kws, stream) as Boolean
+                if (isReady) {
+                    kws.javaClass.getMethod("decode", stream.javaClass).invoke(kws, stream)
+                }
+                val resultObj = kws.javaClass.getMethod("getResult", stream.javaClass).invoke(kws, stream)
+                val keyword = resultObj?.javaClass?.getMethod("getKeyword")?.invoke(resultObj) as? String ?: ""
+                if (keyword.isNotBlank()) {
+                    kws.javaClass.getMethod("reset", stream.javaClass).invoke(kws, stream)
+                    true
+                } else {
+                    false
+                }
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        private fun feedSherpaStt(samples: FloatArray, count: Int): String {
+            val stt = sherpaSttInstance ?: return ""
+            val stream = sherpaSttStream ?: return ""
+            return try {
+                val sliced = if (count == samples.size) samples else samples.copyOf(count)
+                stream.javaClass.getMethod("acceptWaveform", FloatArray::class.java, Int::class.javaPrimitiveType)
+                    .invoke(stream, sliced, 16000)
+                while (stt.javaClass.getMethod("isReady", stream.javaClass).invoke(stt, stream) as Boolean) {
+                    stt.javaClass.getMethod("decode", stream.javaClass).invoke(stt, stream)
+                }
+                val res = stt.javaClass.getMethod("getResult", stream.javaClass).invoke(stt, stream)
+                res?.javaClass?.getMethod("getText")?.invoke(res) as? String ?: ""
+            } catch (_: Exception) {
+                ""
+            }
+        }
+
+        private fun finalizeSherpaStt(): String {
+            val stt = sherpaSttInstance ?: return ""
+            val stream = sherpaSttStream ?: return ""
+            return try {
+                val res = stt.javaClass.getMethod("getResult", stream.javaClass).invoke(stt, stream)
+                val text = res?.javaClass?.getMethod("getText")?.invoke(res) as? String ?: ""
+                stt.javaClass.getMethod("reset", stream.javaClass).invoke(stt, stream)
+                text
+            } catch (_: Exception) {
+                ""
+            }
+        }
+
+        suspend fun synthesizeWavOffline(context: Context, text: String, outputPath: String): String {
+            initSystemTts(context)
+            val outFile = File(outputPath)
+            outFile.parentFile?.mkdirs()
+            if (!systemTtsReady || systemTts == null) return ""
+
+            return suspendCancellableCoroutine { cont ->
+                val utteranceId = UUID.randomUUID().toString()
+                systemTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(id: String?) {}
+                    override fun onDone(id: String?) {
+                        if (id == utteranceId && cont.isActive) {
+                            cont.resume(if (outFile.exists() && outFile.length() > 44L) outFile.absolutePath else "")
+                        }
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(id: String?) {
+                        if (id == utteranceId && cont.isActive) cont.resume("")
+                    }
+                })
+                val params = Bundle()
+                params.putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
+                val res = systemTts?.synthesizeToFile(text, params, outFile, utteranceId)
+                if (res != TextToSpeech.SUCCESS && cont.isActive) {
+                    cont.resume("")
+                }
+            }
+        }
+
+        fun stopZeroBeepLoop() {
+            isListening = false
+            isCommandCaptureMode = false
+            captureJob?.cancel()
+            captureJob = null
+            try {
+                audioRecord?.stop()
+                audioRecord?.release()
+            } catch (_: Exception) {
+            }
             audioRecord = null
-        } catch (e: Exception) {
+        }
+
+        private fun emitEvent(reactContext: ReactApplicationContext, eventName: String, text: String, rms: Double) {
+            try {
+                if (reactContext.hasActiveReactInstance()) {
+                    val map = Arguments.createMap()
+                    map.putString("text", text)
+                    map.putDouble("rms", rms)
+                    map.putDouble("timestamp", System.currentTimeMillis().toDouble())
+                    reactContext
+                        .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                        .emit(eventName, map)
+                }
+            } catch (_: Exception) {
+            }
         }
     }
 }

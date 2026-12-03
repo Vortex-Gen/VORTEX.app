@@ -1,1039 +1,1252 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Image, Modal, Dimensions } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { useVortexStore } from '../store/useVortexStore';
-import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
+import {
+  Check,
+  Crop,
+  Download,
+  Eye,
+  FlipHorizontal,
+  FlipVertical,
+  Image as ImageIcon,
+  Layers,
+  Plus,
+  Redo2,
+  RotateCw,
+  Scissors,
+  Sliders,
+  Sparkles,
+  Trash2,
+  Type,
+  Undo2,
+  Wand2,
+} from 'lucide-react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Dimensions,
+  Image,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import Svg, {
+  Defs,
+  FeColorMatrix,
+  Filter,
+  Image as SvgImage,
+  Rect,
+  Text as SvgText,
+} from 'react-native-svg';
+import {
+  BatchCompressionItem,
+  BinaryImageMetadata,
+  buildColorMatrix20,
+  cloneEditState,
+  compressToTargetKb,
+  computeAutoToneAdjustments,
+  computeImageHistogram,
+  CropAspectRatio,
+  DEFAULT_EDIT_STATE,
+  ExportImageFormat,
+  generatePollinationsImage,
+  GenerativeImageRequest,
+  GRADING_PRESETS,
+  ImageEditState,
+  ImageHistogramData,
+  ImageHistoryStack,
+  inspectImageBinaryMetadata,
+  removeBackgroundModnet,
+  renderNonDestructivePipeline,
+  runBatchImageCompression,
+  saveStudioExportWithRecipe,
+  TextWatermarkLayer,
+} from '../engines/vortexImageEngine';
 
-const { width } = Dimensions.get('window');
+type StudioTab = 'ADJUST' | 'PRESETS' | 'TRANSFORM' | 'LAYERS' | 'CUTOUT' | 'COMPRESS' | 'GENERATE';
 
-let SkiaCanvas: any = View;
-let SkiaPath: any = View;
-let useCanvasRef = () => ({ current: null });
-let SkiaModule: any = null;
+const SCREEN_WIDTH = Dimensions.get('window').width;
+const CANVAS_WIDTH = SCREEN_WIDTH - 28;
+const CANVAS_HEIGHT = 290;
 
-try {
-  const skia = require('@shopify/react-native-skia');
-  SkiaCanvas = skia.Canvas;
-  SkiaPath = skia.Path;
-  useCanvasRef = skia.useCanvasRef;
-  SkiaModule = skia.Skia;
-} catch {}
+const ADJUSTMENT_CONTROLS: Array<{
+  key: keyof Pick<
+    ImageEditState,
+    | 'exposure'
+    | 'contrast'
+    | 'highlights'
+    | 'shadows'
+    | 'whites'
+    | 'blacks'
+    | 'temperature'
+    | 'tint'
+    | 'vibrance'
+    | 'saturation'
+    | 'clarity'
+    | 'fade'
+    | 'vignette'
+    | 'grain'
+  >;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  defaultVal: number;
+}> = [
+  { key: 'exposure', label: 'Exposure', min: -1.5, max: 1.5, step: 0.05, defaultVal: 0 },
+  { key: 'contrast', label: 'Contrast', min: 0.5, max: 1.8, step: 0.02, defaultVal: 1 },
+  { key: 'highlights', label: 'Highlights', min: -0.6, max: 0.6, step: 0.02, defaultVal: 0 },
+  { key: 'shadows', label: 'Shadows', min: -0.6, max: 0.6, step: 0.02, defaultVal: 0 },
+  { key: 'whites', label: 'Whites', min: -0.5, max: 0.5, step: 0.02, defaultVal: 0 },
+  { key: 'blacks', label: 'Blacks', min: -0.5, max: 0.5, step: 0.02, defaultVal: 0 },
+  { key: 'temperature', label: 'Temperature', min: -0.5, max: 0.5, step: 0.02, defaultVal: 0 },
+  { key: 'tint', label: 'Tint', min: -0.5, max: 0.5, step: 0.02, defaultVal: 0 },
+  { key: 'vibrance', label: 'Vibrance', min: -0.8, max: 0.8, step: 0.02, defaultVal: 0 },
+  { key: 'saturation', label: 'Saturation', min: -1, max: 0.8, step: 0.02, defaultVal: 0 },
+  { key: 'clarity', label: 'Clarity', min: -0.5, max: 0.8, step: 0.02, defaultVal: 0 },
+  { key: 'fade', label: 'Matte Fade', min: 0, max: 0.5, step: 0.02, defaultVal: 0 },
+  { key: 'vignette', label: 'Vignette', min: 0, max: 0.8, step: 0.02, defaultVal: 0 },
+  { key: 'grain', label: 'Film Grain', min: 0, max: 0.6, step: 0.02, defaultVal: 0 },
+];
 
-interface GeneratedImage {
-  id: string;
-  uri: string;
-  prompt: string;
-  style: string;
-  aspect: string;
-  timestamp: string;
-}
+const ASPECT_OPTIONS: CropAspectRatio[] = ['FREE', '1:1', '4:5', '16:9', '9:16', '3:2', 'DOC_A4'];
+const GEN_STYLES: GenerativeImageRequest['stylePreset'][] = [
+  'OLED_MINIMAL',
+  'CYBERPUNK',
+  'PHOTOREAL',
+  'ANIME_STUDIO',
+  '3D_RENDER',
+];
+const GEN_RATIOS: GenerativeImageRequest['aspectRatio'][] = ['1:1', '16:9', '9:16', '4:3'];
+const LAYER_COLORS = ['#38BDF8', '#F8FAFC', '#34D399', '#A78BFA', '#FBBF24', '#F87171'];
 
-export function VortexAiStudioScreen() {
-  const [prompt, setPrompt] = useState('');
-  const [selectedStyle, setSelectedStyle] = useState('Cyberpunk OLED');
-  const [selectedAspect, setSelectedAspect] = useState('1:1');
-  const [selectedModel, setSelectedModel] = useState('Vortex-Diffusion v4.5');
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [generationProgress, setGenerationProgress] = useState(0);
-  const [selectedImage, setSelectedImage] = useState<GeneratedImage | null>(null);
-  const [hasReference, setHasReference] = useState(false);
-  const [editorMode, setEditorMode] = useState<'prompt' | 'canvas' | 'split' | 'compressor'>('prompt');
-  const [brushPaths, setBrushPaths] = useState<any[]>([]);
-  const [currentPath, setCurrentPath] = useState<any>(null);
-  const canvasRef = useCanvasRef();
+export const VortexAiStudioScreen: React.FC = () => {
+  const [sourceUri, setSourceUri] = useState<string | null>(null);
+  const [workingUri, setWorkingUri] = useState<string | null>(null);
+  const [editState, setEditState] = useState<ImageEditState>(DEFAULT_EDIT_STATE);
+  const [activeTab, setActiveTab] = useState<StudioTab>('ADJUST');
+  const [metadata, setMetadata] = useState<BinaryImageMetadata | null>(null);
+  const [histogram, setHistogram] = useState<ImageHistogramData | null>(null);
+  const [showOriginalHold, setShowOriginalHold] = useState(false);
+  const [showHistogram, setShowHistogram] = useState(true);
+  const [busyLabel, setBusyLabel] = useState<string | null>(null);
+  const [statusBanner, setStatusBanner] = useState<string>('');
 
-  const [splitSliderPosition, setSplitSliderPosition] = useState(0.5);
-  const [kbTargetSize, setKbTargetSize] = useState(250);
-  const [isCompressing, setIsCompressing] = useState(false);
-  const [compressedResult, setCompressedResult] = useState<{ originalSize: number; targetSize: number; uri: string } | null>(null);
+  const [newLayerText, setNewLayerText] = useState('VORTEX STUDIO');
+  const [newLayerColor, setNewLayerColor] = useState('#38BDF8');
+  const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
 
-  const [gallery, setGallery] = useState<GeneratedImage[]>([
-    {
-      id: '1',
-      uri: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=800&auto=format&fit=crop',
-      prompt: 'Neural quantum nexus, pitch-black void with neon cyan filaments',
-      style: 'Cyberpunk OLED',
-      aspect: '1:1',
-      timestamp: '10 mins ago',
+  const [cutoutFeather, setCutoutFeather] = useState(0.45);
+  const [cutoutCoverage, setCutoutCoverage] = useState<number | null>(null);
+
+  const [targetKbInput, setTargetKbInput] = useState('120');
+  const [exportFormat, setExportFormat] = useState<ExportImageFormat>('jpeg');
+  const [batchQueue, setBatchQueue] = useState<BatchCompressionItem[]>([]);
+
+  const [genPrompt, setGenPrompt] = useState('');
+  const [genNegPrompt, setGenNegPrompt] = useState('blurry, watermark, lowres, deformed');
+  const [genStyle, setGenStyle] = useState<GenerativeImageRequest['stylePreset']>('OLED_MINIMAL');
+  const [genRatio, setGenRatio] = useState<GenerativeImageRequest['aspectRatio']>('1:1');
+  const [lastSeed, setLastSeed] = useState<number | null>(null);
+
+  const historyRef = useRef<ImageHistoryStack>(new ImageHistoryStack(DEFAULT_EDIT_STATE));
+  const [historyTick, setHistoryTick] = useState(0);
+
+  const commitStateChange = useCallback((label: string, nextState: ImageEditState) => {
+    setEditState(nextState);
+    historyRef.current.push(label, nextState);
+    setHistoryTick((t) => t + 1);
+  }, []);
+
+  const refreshDiagnostics = useCallback(async (uri: string) => {
+    try {
+      const [meta, hist] = await Promise.all([
+        inspectImageBinaryMetadata(uri),
+        computeImageHistogram(uri),
+      ]);
+      setMetadata(meta);
+      setHistogram(hist);
+    } catch {}
+  }, []);
+
+  const loadNewCanvasImage = useCallback(
+    async (uri: string, originLabel: string) => {
+      setSourceUri(uri);
+      setWorkingUri(uri);
+      const fresh = cloneEditState(DEFAULT_EDIT_STATE);
+      setEditState(fresh);
+      historyRef.current = new ImageHistoryStack(fresh);
+      setHistoryTick((t) => t + 1);
+      setStatusBanner(originLabel);
+      await refreshDiagnostics(uri);
     },
-    {
-      id: '2',
-      uri: 'https://images.unsplash.com/photo-1634017839464-5c339ebe3cb4?q=80&w=800&auto=format&fit=crop',
-      prompt: 'Holographic glassmorphic HUD interface floating in deep space',
-      style: 'Glassmorphism',
-      aspect: '16:9',
-      timestamp: '1 hour ago',
-    },
-    {
-      id: '3',
-      uri: 'https://images.unsplash.com/photo-1620641788421-7a1c342ea42e?q=80&w=800&auto=format&fit=crop',
-      prompt: 'Abstract neural network synapse firing in emerald and purple',
-      style: 'Bioluminescent',
-      aspect: '9:16',
-      timestamp: '3 hours ago',
-    },
-  ]);
+    [refreshDiagnostics]
+  );
 
-  const stylesList = ['Cyberpunk OLED', 'Glassmorphism', 'Bioluminescent', 'Minimalist Mono', 'Hyper-Real 8K'];
-  const aspectsList = ['1:1', '16:9', '9:16', '4:3', '21:9'];
-  const modelsList = ['Vortex-Diffusion v4.5', 'Quantum-Flux XL', 'Nexus-Realism 3.1'];
-
-  const panGesture = Gesture.Pan()
-    .onStart((e) => {
-      try {
-        if (SkiaModule) {
-          const newPath = SkiaModule.Path.Make();
-          newPath.moveTo(e.x, e.y);
-          setCurrentPath(newPath);
-        }
-      } catch (err) {
-        console.error(err);
-      }
-    })
-    .onUpdate((e) => {
-      try {
-        if (currentPath) {
-          currentPath.lineTo(e.x, e.y);
-          setCurrentPath(currentPath);
-        }
-      } catch (err) {
-        console.error(err);
-      }
-    })
-    .onEnd(() => {
-      try {
-        if (currentPath) {
-          setBrushPaths((prev) => [...prev, currentPath]);
-          setCurrentPath(null);
-        }
-      } catch (err) {
-        console.error(err);
-      }
+  const handleImportImage = async () => {
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      quality: 1,
     });
+    if (!res.canceled && res.assets?.[0]) {
+      await loadNewCanvasImage(res.assets[0].uri, 'Imported master image');
+    }
+  };
 
-  const enhancePrompt = () => {
+  const handleUndo = () => {
+    const prev = historyRef.current.undo();
+    if (prev) {
+      setEditState(prev);
+      setHistoryTick((t) => t + 1);
+    }
+  };
+
+  const handleRedo = () => {
+    const next = historyRef.current.redo();
+    if (next) {
+      setEditState(next);
+      setHistoryTick((t) => t + 1);
+    }
+  };
+
+  const handleAutoTone = async () => {
+    if (!workingUri) return;
+    setBusyLabel('Analyzing luminance curve...');
     try {
-      if (!prompt.trim()) {
-        setPrompt('Masterpiece hyper-detailed futuristic neural core, glowing cyan and violet particle streams, volumetric lighting, 8k resolution, OLED black background');
-      } else {
-        setPrompt(prev => prev + ', ultra-detailed volumetric lighting, cinematic composition, pristine glass reflections, 8k resolution, deep pitch-black shadows');
+      const auto = await computeAutoToneAdjustments(workingUri);
+      const next = { ...editState, ...auto };
+      commitStateChange('Auto-Tone Balance', next);
+      setStatusBanner('Applied Auto-Tone exposure & dynamic range curve');
+    } finally {
+      setBusyLabel(null);
+    }
+  };
+
+  const handleApplyPreset = (presetKey: string) => {
+    const patch = GRADING_PRESETS[presetKey] || {};
+    const next: ImageEditState = {
+      ...editState,
+      ...patch,
+      presetName: presetKey,
+    };
+    commitStateChange(`Preset: ${presetKey}`, next);
+  };
+
+  const updateSliderParam = (
+    key: (typeof ADJUSTMENT_CONTROLS)[number]['key'],
+    delta: number,
+    min: number,
+    max: number
+  ) => {
+    const raw = Number(editState[key]) + delta;
+    const clamped = Number(Math.max(min, Math.min(max, raw)).toFixed(2));
+    const next = { ...editState, [key]: clamped };
+    commitStateChange(`Adjust ${key}`, next);
+  };
+
+  const handleApplyGeometry = async (
+    nextRotation: number,
+    nextFlipH: boolean,
+    nextFlipV: boolean,
+    nextAspect: CropAspectRatio
+  ) => {
+    const next: ImageEditState = {
+      ...editState,
+      rotation: nextRotation,
+      flipH: nextFlipH,
+      flipV: nextFlipV,
+      aspectRatio: nextAspect,
+    };
+    commitStateChange('Transform Geometry', next);
+    if (sourceUri) {
+      setBusyLabel('Applying non-destructive geometry...');
+      try {
+        const rendered = await renderNonDestructivePipeline(sourceUri, next, 'png', 0.96);
+        setWorkingUri(rendered.uri);
+        await refreshDiagnostics(rendered.uri);
+      } finally {
+        setBusyLabel(null);
       }
-    } catch (err) {
-      console.error(err);
     }
   };
 
-  const handleGenerate = () => {
-    try {
-      if (!prompt.trim()) return;
-      setIsGenerating(true);
-      setGenerationProgress(10);
+  const colorMatrix20 = useMemo(() => buildColorMatrix20(editState), [editState]);
+  const matrixValuesStr = useMemo(() => colorMatrix20.join(' '), [colorMatrix20]);
+  const canUndo = useMemo(() => historyRef.current.canUndo(), [historyTick]);
+  const canRedo = useMemo(() => historyRef.current.canRedo(), [historyTick]);
 
-      const interval = setInterval(() => {
-        try {
-          setGenerationProgress(prev => {
-            if (prev >= 100) {
-              clearInterval(interval);
-              setIsGenerating(false);
-              const newImg: GeneratedImage = {
-                id: Date.now().toString(),
-                uri: 'https://images.unsplash.com/photo-1639762681485-074b7f938ba0?q=80&w=800&auto=format&fit=crop',
-                prompt: prompt,
-                style: selectedStyle,
-                aspect: selectedAspect,
-                timestamp: 'Just now',
-              };
-              setGallery(prevG => [newImg, ...prevG]);
-              return 100;
-            }
-            return prev + 25;
-          });
-        } catch (innerErr) {
-          console.error(innerErr);
-          clearInterval(interval);
-          setIsGenerating(false);
-        }
-      }, 400);
-    } catch (err) {
-      console.error(err);
-      setIsGenerating(false);
+  useEffect(() => {
+    if (editState.layers.length > 0 && !selectedLayerId) {
+      setSelectedLayerId(editState.layers[0].id);
+    }
+  }, [editState.layers, selectedLayerId]);
+
+  const handleAddTextLayer = () => {
+    if (!newLayerText.trim()) return;
+    const layer: TextWatermarkLayer = {
+      id: `lyr_${Date.now()}`,
+      text: newLayerText.trim(),
+      fontFamily: 'SpaceGrotesk',
+      color: newLayerColor,
+      strokeColor: '#000000',
+      fontSize: 22,
+      xPercent: 50,
+      yPercent: 82,
+      opacity: 0.95,
+      glowRadius: 4,
+      rotationDeg: 0,
+    };
+    const next = { ...editState, layers: [...editState.layers, layer] };
+    commitStateChange('Add Text Layer', next);
+    setSelectedLayerId(layer.id);
+  };
+
+  const handleMoveSelectedLayer = (dxPercent: number, dyPercent: number, dSize: number) => {
+    if (!selectedLayerId) return;
+    const nextLayers = editState.layers.map((l) => {
+      if (l.id !== selectedLayerId) return l;
+      return {
+        ...l,
+        xPercent: Math.max(8, Math.min(92, l.xPercent + dxPercent)),
+        yPercent: Math.max(10, Math.min(94, l.yPercent + dyPercent)),
+        fontSize: Math.max(12, Math.min(54, l.fontSize + dSize)),
+      };
+    });
+    commitStateChange('Adjust Layer', { ...editState, layers: nextLayers });
+  };
+
+  const handleDeleteLayer = (id: string) => {
+    const nextLayers = editState.layers.filter((l) => l.id !== id);
+    commitStateChange('Remove Layer', { ...editState, layers: nextLayers });
+    if (selectedLayerId === id) {
+      setSelectedLayerId(nextLayers[0]?.id || null);
     }
   };
 
-  const executeKbCompression = () => {
+  const handleRunModnetCutout = async () => {
+    if (!workingUri) return;
+    setBusyLabel('Running MODNet ONNX segmentation...');
     try {
-      setIsCompressing(true);
-      setTimeout(() => {
-        try {
-          setCompressedResult({
-            originalSize: 2450,
-            targetSize: kbTargetSize,
-            uri: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=400&auto=format&fit=crop',
-          });
-          setIsCompressing(false);
-        } catch (innerErr) {
-          console.error(innerErr);
-          setIsCompressing(false);
-        }
-      }, 1500);
-    } catch (err) {
-      console.error(err);
-      setIsCompressing(false);
+      const res = await removeBackgroundModnet(workingUri, cutoutFeather);
+      setWorkingUri(res.uri);
+      setCutoutCoverage(res.foregroundCoveragePct);
+      setStatusBanner(
+        `Cutout complete in ${res.inferenceMs}ms (Subject: ${res.foregroundCoveragePct}%)`
+      );
+      await refreshDiagnostics(res.uri);
+    } catch (e: any) {
+      setStatusBanner(`MODNet Error: ${e?.message || 'Model unavailable'}`);
+    } finally {
+      setBusyLabel(null);
     }
   };
 
-  const appendMessage = useVortexStore(state => state.appendMessage);
-  const setActiveScreen = useVortexStore(state => state.setActiveScreen);
-
-  const sendToChat = (img: GeneratedImage) => {
+  const handleSingleKbCompress = async () => {
+    if (!workingUri) return;
+    const kb = Math.max(15, parseInt(targetKbInput, 10) || 120);
+    setBusyLabel(`Binary-searching exact ${kb} KB target...`);
     try {
-      appendMessage('default_thread', {
-        id: Date.now().toString(),
-        threadId: 'default_thread',
-        role: 'user',
-        content: `Analyze and integrate generated asset: "${img.prompt}"`,
-        timestamp: Date.now(),
-        modelUsed: 'gemini-3.5-flash-lite',
-        status: 'complete',
-        richBlocks: [{
-          id: Date.now().toString(),
-          type: 'image',
-          rawData: img.uri
-        }]
+      const fmt = exportFormat === 'webp' ? 'webp' : 'jpeg';
+      const out = await compressToTargetKb(workingUri, kb, fmt);
+      setWorkingUri(out.uri);
+      setStatusBanner(`Compressed to ${out.sizeKb} KB (${out.width}x${out.height} ${fmt.toUpperCase()})`);
+      await refreshDiagnostics(out.uri);
+    } catch (e: any) {
+      setStatusBanner(`Compress Error: ${e?.message}`);
+    } finally {
+      setBusyLabel(null);
+    }
+  };
+
+  const handleAddBatchItems = async () => {
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsMultipleSelection: true,
+      quality: 1,
+    });
+    if (res.canceled || !res.assets) return;
+    const kb = Math.max(15, parseInt(targetKbInput, 10) || 120);
+    const additions: BatchCompressionItem[] = res.assets.map((asset, idx) => ({
+      id: `batch_${Date.now()}_${idx}`,
+      sourceUri: asset.uri,
+      fileName: asset.fileName || `image_${idx + 1}.jpg`,
+      targetKb: kb,
+      status: 'QUEUED',
+    }));
+    setBatchQueue((prev) => [...prev, ...additions]);
+  };
+
+  const handleRunBatchQueue = async () => {
+    if (batchQueue.length === 0) return;
+    setBusyLabel(`Processing ${batchQueue.length} batch images...`);
+    try {
+      const finished = await runBatchImageCompression(batchQueue, (updated) => {
+        setBatchQueue(updated);
       });
-      setSelectedImage(null);
-      setActiveScreen('chat');
-    } catch (err) {
-      console.error(err);
+      const doneCount = finished.filter((f) => f.status === 'DONE').length;
+      setStatusBanner(`Batch complete: ${doneCount}/${finished.length} exported`);
+    } finally {
+      setBusyLabel(null);
+    }
+  };
+
+  const handleGenerateArtwork = async () => {
+    if (!genPrompt.trim()) return;
+    setBusyLabel('Synthesizing generative artwork...');
+    try {
+      const out = await generatePollinationsImage({
+        prompt: genPrompt,
+        negativePrompt: genNegPrompt,
+        aspectRatio: genRatio,
+        stylePreset: genStyle,
+      });
+      setLastSeed(out.seedUsed);
+      await loadNewCanvasImage(out.uri, `Generated seed #${out.seedUsed}`);
+    } catch (e: any) {
+      setStatusBanner(`Generation Error: ${e?.message || 'Network error'}`);
+    } finally {
+      setBusyLabel(null);
+    }
+  };
+
+  const handleExportMaster = async () => {
+    if (!workingUri) return;
+    setBusyLabel('Rendering master file & .vortexedit recipe...');
+    try {
+      const rendered = await renderNonDestructivePipeline(
+        workingUri,
+        editState,
+        exportFormat,
+        0.94
+      );
+      const saved = await saveStudioExportWithRecipe(rendered.uri, editState);
+      setStatusBanner(
+        `Exported ${rendered.sizeKb} KB -> ${saved.exportUri.split('/').pop()}`
+      );
+    } catch (e: any) {
+      setStatusBanner(`Export Error: ${e?.message}`);
+    } finally {
+      setBusyLabel(null);
     }
   };
 
   return (
-    <View style={styles.container}>
-      <View style={styles.header}>
-        <View style={styles.headerTitleRow}>
-          <Ionicons name="color-palette" size={24} color="#38BDF8" />
-          <Text style={styles.headerTitle}>VORTEX AI STUDIO</Text>
-        </View>
-        <Text style={styles.headerSub}>Autonomous Generative Image, Split Engine & KB Compressor</Text>
-        
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.modeToggleRow}>
-          <TouchableOpacity 
-            style={[styles.modeTab, editorMode === 'prompt' && styles.modeTabActive]} 
-            onPress={() => setEditorMode('prompt')}
-          >
-            <Text style={[styles.modeTabText, editorMode === 'prompt' && styles.modeTabTextActive]}>Prompt Engine</Text>
-          </TouchableOpacity>
-          <TouchableOpacity 
-            style={[styles.modeTab, editorMode === 'canvas' && styles.modeTabActive]} 
-            onPress={() => setEditorMode('canvas')}
-          >
-            <Text style={[styles.modeTabText, editorMode === 'canvas' && styles.modeTabTextActive]}>Skia GPU Canvas</Text>
-          </TouchableOpacity>
-          <TouchableOpacity 
-            style={[styles.modeTab, editorMode === 'split' && styles.modeTabActive]} 
-            onPress={() => setEditorMode('split')}
-          >
-            <Text style={[styles.modeTabText, editorMode === 'split' && styles.modeTabTextActive]}>Before/After Split</Text>
-          </TouchableOpacity>
-          <TouchableOpacity 
-            style={[styles.modeTab, editorMode === 'compressor' && styles.modeTabActive]} 
-            onPress={() => setEditorMode('compressor')}
-          >
-            <Text style={[styles.modeTabText, editorMode === 'compressor' && styles.modeTabTextActive]}>KB Compressor</Text>
-          </TouchableOpacity>
-        </ScrollView>
+    <ScrollView style={styles.root} contentContainerStyle={styles.scrollContent}>
+      <View style={styles.topUtilityBar}>
+        <Pressable onPress={handleImportImage} style={styles.utilityPrimary}>
+          <ImageIcon size={15} color="#000000" />
+          <Text style={styles.utilityPrimaryText}>Import</Text>
+        </Pressable>
+
+        <Pressable
+          onPress={handleUndo}
+          disabled={!canUndo}
+          style={[styles.utilityIconBtn, !canUndo && { opacity: 0.35 }]}
+        >
+          <Undo2 size={16} color="#E2E8F0" />
+        </Pressable>
+
+        <Pressable
+          onPress={handleRedo}
+          disabled={!canRedo}
+          style={[styles.utilityIconBtn, !canRedo && { opacity: 0.35 }]}
+        >
+          <Redo2 size={16} color="#E2E8F0" />
+        </Pressable>
+
+        <Pressable
+          onPressIn={() => setShowOriginalHold(true)}
+          onPressOut={() => setShowOriginalHold(false)}
+          disabled={!workingUri}
+          style={[styles.utilityIconBtn, !workingUri && { opacity: 0.35 }]}
+        >
+          <Eye size={16} color={showOriginalHold ? '#38BDF8' : '#E2E8F0'} />
+        </Pressable>
+
+        <Pressable
+          onPress={handleAutoTone}
+          disabled={!workingUri}
+          style={[styles.utilitySecondary, !workingUri && { opacity: 0.35 }]}
+        >
+          <Sparkles size={14} color="#38BDF8" />
+          <Text style={styles.utilitySecondaryText}>Auto</Text>
+        </Pressable>
+
+        <Pressable
+          onPress={handleExportMaster}
+          disabled={!workingUri}
+          style={[styles.utilityExport, !workingUri && { opacity: 0.35 }]}
+        >
+          <Download size={14} color="#000000" />
+          <Text style={styles.utilityPrimaryText}>Save</Text>
+        </Pressable>
       </View>
 
-      {editorMode === 'canvas' ? (
-        <View style={styles.canvasContainer}>
-          <GestureDetector gesture={panGesture}>
-            <View style={styles.canvasWrapper}>
-              <SkiaCanvas ref={canvasRef} style={styles.skiaCanvas}>
-                {brushPaths.map((path, idx) => (
-                  <SkiaPath key={idx} path={path} color="#38BDF8" style="stroke" strokeWidth={8} />
-                ))}
-                {currentPath && <SkiaPath path={currentPath} color="#38BDF8" style="stroke" strokeWidth={8} />}
-              </SkiaCanvas>
-            </View>
-          </GestureDetector>
-          <View style={styles.canvasToolbar}>
-            <TouchableOpacity style={styles.canvasToolBtn} onPress={() => setBrushPaths([])}>
-              <Ionicons name="trash-outline" size={18} color="#EF4444" />
-              <Text style={styles.canvasToolText}>Clear Mask</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.canvasToolBtn} onPress={() => setEditorMode('prompt')}>
-              <Ionicons name="checkmark" size={18} color="#38BDF8" />
-              <Text style={styles.canvasToolText}>Apply Mask</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      ) : editorMode === 'split' ? (
-        <View style={styles.splitContainer}>
-          <View style={styles.splitPreviewWrapper}>
-            <View style={styles.splitLayerBase}>
-              <Image source={{ uri: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=800&auto=format&fit=crop' }} style={styles.splitImageFull} />
-              <Text style={styles.splitLabelOriginal}>ORIGINAL</Text>
-            </View>
-            <View style={[styles.splitLayerOverlay, { width: `${splitSliderPosition * 100}%` }]}>
-              <Image source={{ uri: 'https://images.unsplash.com/photo-1639762681485-074b7f938ba0?q=80&w=800&auto=format&fit=crop' }} style={styles.splitImageFullOverlay} />
-              <Text style={styles.splitLabelEnhanced}>VORTEX ENHANCED</Text>
-            </View>
-            <View style={[styles.splitDividerLine, { left: `${splitSliderPosition * 100}%` }]}>
-              <View style={styles.splitDividerHandle}>
-                <Ionicons name="code" size={14} color="#000000" />
-              </View>
-            </View>
-          </View>
-          <View style={styles.splitControlsCard}>
-            <Text style={styles.paramLabel}>SPLIT SLIDER POSITION: {Math.round(splitSliderPosition * 100)}%</Text>
-            <View style={styles.customSliderTrack}>
-              <TouchableOpacity 
-                style={styles.customSliderButton} 
-                onPress={() => setSplitSliderPosition(Math.max(0, splitSliderPosition - 0.1))}
-              >
-                <Text style={styles.customSliderBtnText}>-</Text>
-              </TouchableOpacity>
-              <View style={styles.customSliderBar}>
-                <View style={[styles.customSliderFill, { width: `${splitSliderPosition * 100}%` }]} />
-              </View>
-              <TouchableOpacity 
-                style={styles.customSliderButton} 
-                onPress={() => setSplitSliderPosition(Math.min(1, splitSliderPosition + 0.1))}
-              >
-                <Text style={styles.customSliderBtnText}>+</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      ) : editorMode === 'compressor' ? (
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          <View style={styles.sectionCard}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>KB TARGET IMAGE COMPRESSOR</Text>
-              <Ionicons name="speedometer-outline" size={18} color="#38BDF8" />
-            </View>
-            <Text style={styles.modalMetaText}>Target exact byte budget for fast neural uploads or local caching on 4GB RAM devices.</Text>
-            
-            <Text style={styles.paramLabel}>TARGET SIZE: {kbTargetSize} KB</Text>
-            <View style={styles.customSliderTrack}>
-              <TouchableOpacity 
-                style={styles.customSliderButton} 
-                onPress={() => setKbTargetSize(Math.max(50, kbTargetSize - 50))}
-              >
-                <Text style={styles.customSliderBtnText}>-</Text>
-              </TouchableOpacity>
-              <View style={styles.customSliderBar}>
-                <View style={[styles.customSliderFill, { width: `${((kbTargetSize - 50) / 974) * 100}%` }]} />
-              </View>
-              <TouchableOpacity 
-                style={styles.customSliderButton} 
-                onPress={() => setKbTargetSize(Math.min(1024, kbTargetSize + 50))}
-              >
-                <Text style={styles.customSliderBtnText}>+</Text>
-              </TouchableOpacity>
-            </View>
+      <View style={styles.canvasFrame}>
+        {workingUri ? (
+          <View style={styles.svgCanvasContainer}>
+            <Svg width={CANVAS_WIDTH} height={CANVAS_HEIGHT}>
+              <Defs>
+                <Filter id="vortexColorGrade">
+                  <FeColorMatrix type="matrix" values={matrixValuesStr} />
+                </Filter>
+              </Defs>
+              {editState.backdropColor !== 'TRANSPARENT' ? (
+                <Rect
+                  x={0}
+                  y={0}
+                  width={CANVAS_WIDTH}
+                  height={CANVAS_HEIGHT}
+                  fill={editState.backdropColor}
+                />
+              ) : null}
+              <SvgImage
+                href={{ uri: workingUri }}
+                x={0}
+                y={0}
+                width={CANVAS_WIDTH}
+                height={CANVAS_HEIGHT}
+                preserveAspectRatio="xMidYMid meet"
+                filter={showOriginalHold ? undefined : 'url(#vortexColorGrade)'}
+              />
+              {!showOriginalHold && editState.vignette > 0.02 ? (
+                <Rect
+                  x={0}
+                  y={0}
+                  width={CANVAS_WIDTH}
+                  height={CANVAS_HEIGHT}
+                  fill="none"
+                  stroke="#000000"
+                  strokeWidth={Math.round(editState.vignette * 48)}
+                  strokeOpacity={Math.min(0.85, editState.vignette)}
+                />
+              ) : null}
+              {!showOriginalHold
+                ? editState.layers.map((lyr) => (
+                    <SvgText
+                      key={lyr.id}
+                      x={(lyr.xPercent / 100) * CANVAS_WIDTH}
+                      y={(lyr.yPercent / 100) * CANVAS_HEIGHT}
+                      fill={lyr.color}
+                      stroke={lyr.strokeColor}
+                      strokeWidth={1.2}
+                      fontSize={lyr.fontSize}
+                      fontWeight="bold"
+                      textAnchor="middle"
+                      opacity={lyr.opacity}
+                    >
+                      {lyr.text}
+                    </SvgText>
+                  ))
+                : null}
+            </Svg>
 
-            <View style={styles.compressPreviewRow}>
-              <View style={styles.compressPreviewBox}>
-                <Text style={styles.compressBoxTitle}>Original</Text>
-                <Text style={styles.compressBoxVal}>2,450 KB</Text>
-              </View>
-              <Ionicons name="arrow-forward" size={20} color="#38BDF8" />
-              <View style={styles.compressPreviewBox}>
-                <Text style={styles.compressBoxTitle}>Target Budget</Text>
-                <Text style={styles.compressBoxValAccent}>{kbTargetSize} KB</Text>
-              </View>
-            </View>
-
-            <TouchableOpacity 
-              style={[styles.generateButton, isCompressing && styles.generateButtonDisabled]}
-              onPress={executeKbCompression}
-              disabled={isCompressing}
-            >
-              {isCompressing ? (
-                <View style={styles.generatingRow}>
-                  <Ionicons name="sync" size={20} color="#000000" style={styles.spinningIcon} />
-                  <Text style={styles.generateButtonText}>COMPRESSING TO {kbTargetSize}KB...</Text>
-                </View>
-              ) : (
-                <View style={styles.generatingRow}>
-                  <Ionicons name="file-tray-stacked" size={20} color="#000000" />
-                  <Text style={styles.generateButtonText}>EXECUTE KB COMPRESSOR</Text>
-                </View>
-              )}
-            </TouchableOpacity>
-
-            {compressedResult && (
-              <View style={styles.compressedResultCard}>
-                <Text style={styles.sectionTitle}>COMPRESSION SUCCESSFUL</Text>
-                <Image source={{ uri: compressedResult.uri }} style={styles.compressedResultImg} />
-                <Text style={styles.modalMetaText}>Final Output Size: {compressedResult.targetSize} KB (Saved 89.2%)</Text>
-              </View>
-            )}
-          </View>
-        </ScrollView>
-      ) : (
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          <View style={styles.sectionCard}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>CREATIVE PROMPT ENGINE</Text>
-              <TouchableOpacity style={styles.enhanceBtn} onPress={enhancePrompt}>
-                <Ionicons name="flash" size={14} color="#38BDF8" />
-                <Text style={styles.enhanceText}>Enhance Prompt</Text>
-              </TouchableOpacity>
-            </View>
-
-            <TextInput
-              style={styles.promptInput}
-              placeholder="Describe your vision in exquisite detail..."
-              placeholderTextColor="#64748B"
-              multiline
-              value={prompt}
-              onChangeText={setPrompt}
-            />
-
-            <View style={styles.toolbarRow}>
-              <TouchableOpacity 
-                style={[styles.toolActionBtn, hasReference && styles.toolActionActive]}
-                onPress={() => setHasReference(!hasReference)}
-              >
-                <Ionicons name="image-outline" size={16} color={hasReference ? '#38BDF8' : '#94A3B8'} />
-                <Text style={[styles.toolActionText, hasReference && styles.toolActionTextActive]}>
-                  {hasReference ? 'Reference Attached' : 'Attach Ref'}
+            <View style={styles.badgeOverlayTop}>
+              <Text style={styles.badgePill}>
+                {showOriginalHold ? 'ORIGINAL' : editState.presetName}
+              </Text>
+              {metadata ? (
+                <Text style={styles.badgePill}>
+                  {metadata.width}x{metadata.height} | {metadata.sizeKb} KB
                 </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity style={styles.toolActionBtn} onPress={() => setEditorMode('canvas')}>
-                <Ionicons name="brush-outline" size={16} color="#38BDF8" />
-                <Text style={styles.toolActionText}>Open Skia Canvas</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity style={styles.toolActionBtn} onPress={() => setPrompt('')}>
-                <Ionicons name="trash-outline" size={16} color="#94A3B8" />
-                <Text style={styles.toolActionText}>Clear</Text>
-              </TouchableOpacity>
+              ) : null}
             </View>
           </View>
+        ) : (
+          <Pressable onPress={handleImportImage} style={styles.emptyCanvasTouch}>
+            <ImageIcon size={38} color="#38BDF8" />
+            <Text style={styles.emptyCanvasTitle}>VORTEX GPU IMAGE STUDIO</Text>
+            <Text style={styles.emptyCanvasSub}>
+              Tap to import photo or switch to GENERATE tab
+            </Text>
+          </Pressable>
+        )}
 
-          <View style={styles.sectionCard}>
-            <Text style={styles.paramLabel}>STYLE PRESET</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipsScroll}>
-              {stylesList.map(st => (
-                <TouchableOpacity
-                  key={st}
-                  style={[styles.chip, selectedStyle === st && styles.chipActive]}
-                  onPress={() => setSelectedStyle(st)}
-                >
-                  <Text style={[styles.chipText, selectedStyle === st && styles.chipTextActive]}>{st}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-
-            <Text style={styles.paramLabel}>ASPECT RATIO</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipsScroll}>
-              {aspectsList.map(asp => (
-                <TouchableOpacity
-                  key={asp}
-                  style={[styles.chip, selectedAspect === asp && styles.chipActive]}
-                  onPress={() => setSelectedAspect(asp)}
-                >
-                  <Text style={[styles.chipText, selectedAspect === asp && styles.chipTextActive]}>{asp}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-
-            <Text style={styles.paramLabel}>NEURAL MODEL</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipsScroll}>
-              {modelsList.map(md => (
-                <TouchableOpacity
-                  key={md}
-                  style={[styles.chip, selectedModel === md && styles.chipActive]}
-                  onPress={() => setSelectedModel(md)}
-                >
-                  <Text style={[styles.chipText, selectedModel === md && styles.chipTextActive]}>{md}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
+        {busyLabel ? (
+          <View style={styles.busyOverlay}>
+            <ActivityIndicator color="#38BDF8" size="large" />
+            <Text style={styles.busyText}>{busyLabel}</Text>
           </View>
+        ) : null}
+      </View>
 
-          <TouchableOpacity 
-            style={[styles.generateButton, isGenerating && styles.generateButtonDisabled]}
-            onPress={handleGenerate}
-            disabled={isGenerating}
-          >
-            {isGenerating ? (
-              <View style={styles.generatingRow}>
-                <Ionicons name="sync" size={20} color="#000000" style={styles.spinningIcon} />
-                <Text style={styles.generateButtonText}>SYNTHESIZING... {generationProgress}%</Text>
-              </View>
-            ) : (
-              <View style={styles.generatingRow}>
-                <Ionicons name="sparkles" size={20} color="#000000" />
-                <Text style={styles.generateButtonText}>GENERATE ASSET</Text>
-              </View>
-            )}
-          </TouchableOpacity>
+      {statusBanner ? (
+        <View style={styles.statusStrip}>
+          <Text style={styles.statusStripText}>{statusBanner}</Text>
+        </View>
+      ) : null}
 
-          <View style={styles.gallerySection}>
-            <Text style={styles.sectionTitle}>STUDIO GALLERY & VAULT</Text>
-            <View style={styles.galleryGrid}>
-              {gallery.map(item => (
-                <TouchableOpacity
-                  key={item.id}
-                  style={styles.galleryCard}
-                  onPress={() => setSelectedImage(item)}
-                >
-                  <Image source={{ uri: item.uri }} style={styles.galleryImage} />
-                  <View style={styles.galleryBadge}>
-                    <Text style={styles.galleryBadgeText}>{item.aspect}</Text>
+      {histogram && showHistogram ? (
+        <View style={styles.histogramCard}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.microLabel}>
+              LUMINANCE HISTOGRAM | MEAN {histogram.meanBrightness} | DR {histogram.dynamicRangeScore}%
+            </Text>
+            <Pressable onPress={() => setShowHistogram(false)}>
+              <Text style={styles.microAction}>HIDE</Text>
+            </Pressable>
+          </View>
+          <View style={styles.histogramBars}>
+            {histogram.luminance.map((val, idx) => (
+              <View key={idx} style={styles.histBarCol}>
+                <View
+                  style={[
+                    styles.histBarFill,
+                    {
+                      height: Math.max(3, Math.round(val * 34)),
+                      backgroundColor:
+                        idx < 8 ? '#64748B' : idx > 23 ? '#38BDF8' : '#A78BFA',
+                    },
+                  ]}
+                />
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : null}
+
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabStrip}>
+        {(
+          [
+            { id: 'ADJUST', label: 'Adjust', icon: Sliders },
+            { id: 'PRESETS', label: 'Presets', icon: Sparkles },
+            { id: 'TRANSFORM', label: 'Crop', icon: Crop },
+            { id: 'LAYERS', label: 'Layers', icon: Type },
+            { id: 'CUTOUT', label: 'Cutout', icon: Scissors },
+            { id: 'COMPRESS', label: 'KB Size', icon: Download },
+            { id: 'GENERATE', label: 'AI Gen', icon: Wand2 },
+          ] as Array<{ id: StudioTab; label: string; icon: any }>
+        ).map((t) => {
+          const IconComp = t.icon;
+          const active = activeTab === t.id;
+          return (
+            <Pressable
+              key={t.id}
+              onPress={() => setActiveTab(t.id)}
+              style={[styles.studioTab, active && styles.studioTabActive]}
+            >
+              <IconComp size={14} color={active ? '#000000' : '#94A3B8'} />
+              <Text style={[styles.studioTabText, active && { color: '#000000' }]}>
+                {t.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      {activeTab === 'ADJUST' ? (
+        <View style={styles.panelCard}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.panelHeading}>14-CHANNEL TONAL & COLOR ENGINE</Text>
+            <Pressable
+              onPress={() => commitStateChange('Reset Adjustments', cloneEditState(DEFAULT_EDIT_STATE))}
+            >
+              <Text style={styles.microAction}>RESET ALL</Text>
+            </Pressable>
+          </View>
+          {ADJUSTMENT_CONTROLS.map((ctrl) => {
+            const currentVal = Number(editState[ctrl.key]);
+            const pct = Math.max(
+              0,
+              Math.min(100, ((currentVal - ctrl.min) / (ctrl.max - ctrl.min)) * 100)
+            );
+            return (
+              <View key={ctrl.key} style={styles.sliderRow}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.sliderLabel}>{ctrl.label}</Text>
+                  <Text style={styles.sliderValue}>{currentVal.toFixed(2)}</Text>
+                </View>
+                <View style={styles.sliderControlLine}>
+                  <Pressable
+                    onPress={() => updateSliderParam(ctrl.key, -ctrl.step * 2, ctrl.min, ctrl.max)}
+                    style={styles.stepBtn}
+                  >
+                    <Text style={styles.stepBtnText}>-</Text>
+                  </Pressable>
+                  <View style={styles.trackBg}>
+                    <View style={[styles.trackFill, { width: `${pct}%` }]} />
                   </View>
-                </TouchableOpacity>
-              ))}
-            </View>
+                  <Pressable
+                    onPress={() => updateSliderParam(ctrl.key, ctrl.step * 2, ctrl.min, ctrl.max)}
+                    style={styles.stepBtn}
+                  >
+                    <Text style={styles.stepBtnText}>+</Text>
+                  </Pressable>
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
+
+      {activeTab === 'PRESETS' ? (
+        <View style={styles.panelCard}>
+          <Text style={styles.panelHeading}>12 CINEMA & OLED GRADING LUTS</Text>
+          <View style={styles.presetGrid}>
+            {Object.keys(GRADING_PRESETS).map((key) => {
+              const selected = editState.presetName === key;
+              return (
+                <Pressable
+                  key={key}
+                  onPress={() => handleApplyPreset(key)}
+                  style={[styles.presetCardItem, selected && styles.presetCardItemActive]}
+                >
+                  <Text style={[styles.presetCardTitle, selected && { color: '#000000' }]}>
+                    {key.replace(/_/g, ' ')}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
-        </ScrollView>
-      )}
+        </View>
+      ) : null}
 
-      {selectedImage && (
-        <Modal visible={true} transparent animationType="fade">
-          <View style={styles.modalOverlay}>
-            <View style={styles.modalContent}>
-              <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle} numberOfLines={1}>{selectedImage.prompt}</Text>
-                <TouchableOpacity onPress={() => setSelectedImage(null)}>
-                  <Ionicons name="close" size={24} color="#FFFFFF" />
-                </TouchableOpacity>
-              </View>
+      {activeTab === 'TRANSFORM' ? (
+        <View style={styles.panelCard}>
+          <Text style={styles.panelHeading}>NON-DESTRUCTIVE CROP & GEOMETRY</Text>
+          <View style={styles.actionGridRow}>
+            <Pressable
+              onPress={() =>
+                handleApplyGeometry(
+                  (editState.rotation + 90) % 360,
+                  editState.flipH,
+                  editState.flipV,
+                  editState.aspectRatio
+                )
+              }
+              style={styles.toolTile}
+            >
+              <RotateCw size={16} color="#38BDF8" />
+              <Text style={styles.toolTileText}>Rotate 90 ({editState.rotation})</Text>
+            </Pressable>
 
-              <Image source={{ uri: selectedImage.uri }} style={styles.modalImage} resizeMode="contain" />
+            <Pressable
+              onPress={() =>
+                handleApplyGeometry(
+                  editState.rotation,
+                  !editState.flipH,
+                  editState.flipV,
+                  editState.aspectRatio
+                )
+              }
+              style={styles.toolTile}
+            >
+              <FlipHorizontal size={16} color="#38BDF8" />
+              <Text style={styles.toolTileText}>Flip H</Text>
+            </Pressable>
 
-              <View style={styles.modalMeta}>
-                <Text style={styles.modalMetaText}>Style: {selectedImage.style} | Aspect: {selectedImage.aspect}</Text>
-                <Text style={styles.modalMetaTime}>{selectedImage.timestamp}</Text>
-              </View>
-
-              <View style={styles.modalActions}>
-                <TouchableOpacity style={styles.modalActionBtn} onPress={() => sendToChat(selectedImage)}>
-                  <Ionicons name="chatbubbles-outline" size={18} color="#38BDF8" />
-                  <Text style={styles.modalActionText}>Send to Chat</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.modalActionBtn} onPress={() => setSelectedImage(null)}>
-                  <Ionicons name="download-outline" size={18} color="#38BDF8" />
-                  <Text style={styles.modalActionText}>Save to Device</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
+            <Pressable
+              onPress={() =>
+                handleApplyGeometry(
+                  editState.rotation,
+                  editState.flipH,
+                  !editState.flipV,
+                  editState.aspectRatio
+                )
+              }
+              style={styles.toolTile}
+            >
+              <FlipVertical size={16} color="#38BDF8" />
+              <Text style={styles.toolTileText}>Flip V</Text>
+            </Pressable>
           </View>
-        </Modal>
-      )}
-    </View>
+
+          <Text style={styles.microLabel}>ASPECT RATIO CROP</Text>
+          <View style={styles.chipWrap}>
+            {ASPECT_OPTIONS.map((ar) => {
+              const active = editState.aspectRatio === ar;
+              return (
+                <Pressable
+                  key={ar}
+                  onPress={() =>
+                    handleApplyGeometry(editState.rotation, editState.flipH, editState.flipV, ar)
+                  }
+                  style={[styles.choiceChip, active && styles.choiceChipActive]}
+                >
+                  <Text style={[styles.choiceChipText, active && { color: '#000000' }]}>{ar}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
+
+      {activeTab === 'LAYERS' ? (
+        <View style={styles.panelCard}>
+          <Text style={styles.panelHeading}>TYPOGRAPHY & WATERMARK LAYERS</Text>
+          <TextInput
+            value={newLayerText}
+            onChangeText={setNewLayerText}
+            placeholder="Watermark or poster headline..."
+            placeholderTextColor="#64748B"
+            style={styles.textInput}
+          />
+          <View style={styles.chipWrap}>
+            {LAYER_COLORS.map((hex) => (
+              <Pressable
+                key={hex}
+                onPress={() => setNewLayerColor(hex)}
+                style={[
+                  styles.colorDot,
+                  { backgroundColor: hex },
+                  newLayerColor === hex && styles.colorDotSelected,
+                ]}
+              />
+            ))}
+          </View>
+          <Pressable onPress={handleAddTextLayer} style={styles.fullPrimaryBtn}>
+            <Plus size={16} color="#000000" />
+            <Text style={styles.utilityPrimaryText}>Add Text Overlay</Text>
+          </Pressable>
+
+          {selectedLayerId ? (
+            <View style={styles.actionGridRow}>
+              <Pressable onPress={() => handleMoveSelectedLayer(0, -6, 0)} style={styles.toolTile}>
+                <Text style={styles.toolTileText}>Move Up</Text>
+              </Pressable>
+              <Pressable onPress={() => handleMoveSelectedLayer(0, 6, 0)} style={styles.toolTile}>
+                <Text style={styles.toolTileText}>Move Down</Text>
+              </Pressable>
+              <Pressable onPress={() => handleMoveSelectedLayer(0, 0, 3)} style={styles.toolTile}>
+                <Text style={styles.toolTileText}>Size +</Text>
+              </Pressable>
+              <Pressable onPress={() => handleMoveSelectedLayer(0, 0, -3)} style={styles.toolTile}>
+                <Text style={styles.toolTileText}>Size -</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {editState.layers.map((l) => (
+            <View key={l.id} style={styles.layerListRow}>
+              <Pressable onPress={() => setSelectedLayerId(l.id)} style={{ flex: 1 }}>
+                <Text style={[styles.layerItemText, { color: l.color }]}>
+                  {l.text} ({l.fontSize}px)
+                </Text>
+              </Pressable>
+              <Pressable onPress={() => handleDeleteLayer(l.id)}>
+                <Trash2 size={15} color="#F87171" />
+              </Pressable>
+            </View>
+          ))}
+        </View>
+      ) : null}
+
+      {activeTab === 'CUTOUT' ? (
+        <View style={styles.panelCard}>
+          <Text style={styles.panelHeading}>MODNET ONNX SUBJECT SEGMENTATION</Text>
+          <Text style={styles.helperCopy}>
+            Runs offline 512x512 alpha-matte inference via VortexMemoryGovernor (4GB RAM safe).
+          </Text>
+          <View style={styles.rowBetween}>
+            <Text style={styles.sliderLabel}>Edge Feather Threshold</Text>
+            <Text style={styles.sliderValue}>{cutoutFeather.toFixed(2)}</Text>
+          </View>
+          <View style={styles.actionGridRow}>
+            <Pressable
+              onPress={() => setCutoutFeather((v) => Math.max(0.15, Number((v - 0.05).toFixed(2))))}
+              style={styles.toolTile}
+            >
+              <Text style={styles.toolTileText}>Softer Edge (-)</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setCutoutFeather((v) => Math.min(0.85, Number((v + 0.05).toFixed(2))))}
+              style={styles.toolTile}
+            >
+              <Text style={styles.toolTileText}>Sharper Edge (+)</Text>
+            </Pressable>
+          </View>
+
+          <Text style={styles.microLabel}>STUDIO BACKDROP FILL</Text>
+          <View style={styles.chipWrap}>
+            {['TRANSPARENT', '#000000', '#0F172A', '#FFFFFF', '#38BDF8'].map((bg) => (
+              <Pressable
+                key={bg}
+                onPress={() => commitStateChange('Backdrop Fill', { ...editState, backdropColor: bg })}
+                style={[
+                  styles.choiceChip,
+                  editState.backdropColor === bg && styles.choiceChipActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.choiceChipText,
+                    editState.backdropColor === bg && { color: '#000000' },
+                  ]}
+                >
+                  {bg}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <Pressable onPress={handleRunModnetCutout} style={styles.fullPrimaryBtn}>
+            <Scissors size={16} color="#000000" />
+            <Text style={styles.utilityPrimaryText}>
+              {cutoutCoverage !== null
+                ? `Re-Run Cutout (${cutoutCoverage}% Subject)`
+                : 'Remove Background Offline'}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {activeTab === 'COMPRESS' ? (
+        <View style={styles.panelCard}>
+          <Text style={styles.panelHeading}>EXACT-KB BINARY-SEARCH COMPRESSOR</Text>
+          <View style={styles.chipWrap}>
+            {(['jpeg', 'webp', 'png'] as ExportImageFormat[]).map((fmt) => (
+              <Pressable
+                key={fmt}
+                onPress={() => setExportFormat(fmt)}
+                style={[styles.choiceChip, exportFormat === fmt && styles.choiceChipActive]}
+              >
+                <Text
+                  style={[styles.choiceChipText, exportFormat === fmt && { color: '#000000' }]}
+                >
+                  {fmt.toUpperCase()}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <View style={styles.actionGridRow}>
+            <TextInput
+              value={targetKbInput}
+              onChangeText={setTargetKbInput}
+              keyboardType="numeric"
+              placeholder="Target KB"
+              placeholderTextColor="#64748B"
+              style={[styles.textInput, { width: 110 }]}
+            />
+            <Pressable onPress={handleSingleKbCompress} style={styles.fullPrimaryBtn}>
+              <Check size={16} color="#000000" />
+              <Text style={styles.utilityPrimaryText}>Compress Current</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.chipWrap}>
+            {['50', '100', '200', '500'].map((presetKb) => (
+              <Pressable
+                key={presetKb}
+                onPress={() => setTargetKbInput(presetKb)}
+                style={styles.choiceChip}
+              >
+                <Text style={styles.choiceChipText}>{presetKb} KB</Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <Text style={styles.microLabel}>BATCH QUEUE ({batchQueue.length} IMAGES)</Text>
+          <View style={styles.actionGridRow}>
+            <Pressable onPress={handleAddBatchItems} style={styles.toolTile}>
+              <Layers size={15} color="#38BDF8" />
+              <Text style={styles.toolTileText}>Add Multiple</Text>
+            </Pressable>
+            <Pressable onPress={handleRunBatchQueue} style={styles.toolTile}>
+              <Download size={15} color="#34D399" />
+              <Text style={[styles.toolTileText, { color: '#34D399' }]}>Run Batch</Text>
+            </Pressable>
+          </View>
+          {batchQueue.map((item) => (
+            <View key={item.id} style={styles.layerListRow}>
+              <Text numberOfLines={1} style={styles.batchFileName}>
+                {item.fileName}
+              </Text>
+              <Text style={styles.batchStatusText}>
+                {item.status === 'DONE' ? `${item.finalKb} KB` : item.status}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+
+      {activeTab === 'GENERATE' ? (
+        <View style={styles.panelCard}>
+          <Text style={styles.panelHeading}>POLLINATIONS GENERATIVE AI LAB</Text>
+          <TextInput
+            value={genPrompt}
+            onChangeText={setGenPrompt}
+            placeholder="Describe scene, lighting, subject, and composition..."
+            placeholderTextColor="#64748B"
+            multiline
+            style={[styles.textInput, { minHeight: 74 }]}
+          />
+          <TextInput
+            value={genNegPrompt}
+            onChangeText={setGenNegPrompt}
+            placeholder="Negative prompt exclusions..."
+            placeholderTextColor="#64748B"
+            style={styles.textInput}
+          />
+          <Text style={styles.microLabel}>STYLE ENGINE</Text>
+          <View style={styles.chipWrap}>
+            {GEN_STYLES.map((st) => (
+              <Pressable
+                key={st}
+                onPress={() => setGenStyle(st)}
+                style={[styles.choiceChip, genStyle === st && styles.choiceChipActive]}
+              >
+                <Text style={[styles.choiceChipText, genStyle === st && { color: '#000000' }]}>
+                  {st}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          <Text style={styles.microLabel}>CANVAS RATIO</Text>
+          <View style={styles.chipWrap}>
+            {GEN_RATIOS.map((r) => (
+              <Pressable
+                key={r}
+                onPress={() => setGenRatio(r)}
+                style={[styles.choiceChip, genRatio === r && styles.choiceChipActive]}
+              >
+                <Text style={[styles.choiceChipText, genRatio === r && { color: '#000000' }]}>
+                  {r}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          <Pressable onPress={handleGenerateArtwork} style={styles.fullPrimaryBtn}>
+            <Wand2 size={16} color="#000000" />
+            <Text style={styles.utilityPrimaryText}>
+              {lastSeed ? `Synthesize New (Last #${lastSeed})` : 'Synthesize & Load to Canvas'}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+    </ScrollView>
   );
-}
+};
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#000000',
-  },
-  header: {
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#1A1A1A',
-  },
-  headerTitleRow: {
+  root: { flex: 1, backgroundColor: '#000000' },
+  scrollContent: { padding: 14, gap: 10, paddingBottom: 34 },
+  topUtilityBar: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  utilityPrimary: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-  },
-  headerTitle: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '800',
-    letterSpacing: 1,
-  },
-  headerSub: {
-    color: '#94A3B8',
-    fontSize: 12,
-    marginTop: 2,
-    marginBottom: 12,
-  },
-  modeToggleRow: {
-    flexDirection: 'row',
-    backgroundColor: '#0A0D14',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#1F2937',
-    padding: 4,
-  },
-  modeTab: {
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    alignItems: 'center',
-    borderRadius: 8,
-    marginRight: 6,
-  },
-  modeTabActive: {
+    gap: 5,
     backgroundColor: '#38BDF8',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 11,
   },
-  modeTabText: {
-    color: '#94A3B8',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  modeTabTextActive: {
-    color: '#000000',
-  },
-  canvasContainer: {
-    flex: 1,
-    backgroundColor: '#05070B',
-  },
-  canvasWrapper: {
-    flex: 1,
-  },
-  skiaCanvas: {
-    flex: 1,
+  utilityPrimaryText: { color: '#000000', fontSize: 12, fontWeight: '800' },
+  utilityIconBtn: {
     backgroundColor: '#0A0D14',
+    padding: 8,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: '#1E293B',
   },
-  canvasToolbar: {
-    flexDirection: 'row',
-    padding: 16,
-    backgroundColor: '#0A0D14',
-    borderTopWidth: 1,
-    borderTopColor: '#1F2937',
-    justifyContent: 'space-around',
-  },
-  canvasToolBtn: {
+  utilitySecondary: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#111827',
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 12,
+    gap: 4,
+    backgroundColor: '#0A0D14',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 11,
     borderWidth: 1,
-    borderColor: '#1F2937',
+    borderColor: '#1E293B',
   },
-  canvasToolText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
+  utilitySecondaryText: { color: '#38BDF8', fontSize: 12, fontWeight: '700' },
+  utilityExport: {
+    marginLeft: 'auto',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#34D399',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 11,
   },
-  splitContainer: {
-    flex: 1,
-    backgroundColor: '#05070B',
-    padding: 16,
+  canvasFrame: {
+    height: CANVAS_HEIGHT,
+    backgroundColor: '#030508',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#1E293B',
+    overflow: 'hidden',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  svgCanvasContainer: { width: CANVAS_WIDTH, height: CANVAS_HEIGHT },
+  badgeOverlayTop: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    right: 8,
+    flexDirection: 'row',
     justifyContent: 'space-between',
   },
-  splitPreviewWrapper: {
-    flex: 1,
-    borderRadius: 16,
+  badgePill: {
+    backgroundColor: 'rgba(0,0,0,0.78)',
+    color: '#38BDF8',
+    fontSize: 10,
+    fontWeight: '800',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
     overflow: 'hidden',
-    backgroundColor: '#0A0D14',
-    borderWidth: 1,
-    borderColor: '#1F2937',
-    position: 'relative',
   },
-  splitLayerBase: {
+  emptyCanvasTouch: { alignItems: 'center', gap: 8, padding: 20 },
+  emptyCanvasTitle: { color: '#F8FAFC', fontSize: 14, fontWeight: '800', letterSpacing: 1 },
+  emptyCanvasSub: { color: '#64748B', fontSize: 12, textAlign: 'center' },
+  busyOverlay: {
     ...StyleSheet.absoluteFillObject,
-  },
-  splitImageFull: {
-    width: '100%',
-    height: '100%',
-    resizeMode: 'cover',
-  },
-  splitLayerOverlay: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    left: 0,
-    overflow: 'hidden',
-  },
-  splitImageFullOverlay: {
-    width,
-    height: '100%',
-    resizeMode: 'cover',
-  },
-  splitDividerLine: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    width: 2,
-    backgroundColor: '#38BDF8',
-    alignItems: 'center',
+    backgroundColor: 'rgba(0,0,0,0.82)',
     justifyContent: 'center',
-  },
-  splitDividerHandle: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#38BDF8',
     alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#38BDF8',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.8,
-    shadowRadius: 4,
+    gap: 8,
   },
-  splitLabelOriginal: {
-    position: 'absolute',
-    bottom: 12,
-    right: 12,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-    color: '#94A3B8',
-    fontSize: 10,
-    fontWeight: '800',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-  },
-  splitLabelEnhanced: {
-    position: 'absolute',
-    bottom: 12,
-    left: 12,
-    backgroundColor: 'rgba(56, 189, 248, 0.8)',
-    color: '#000000',
-    fontSize: 10,
-    fontWeight: '800',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-  },
-  splitControlsCard: {
-    backgroundColor: '#0A0D14',
-    borderRadius: 16,
-    padding: 16,
+  busyText: { color: '#38BDF8', fontSize: 12, fontWeight: '700' },
+  statusStrip: {
+    backgroundColor: '#070B12',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
     borderWidth: 1,
-    borderColor: '#1F2937',
-    marginTop: 16,
+    borderColor: '#1E293B',
   },
-  customSliderTrack: {
+  statusStripText: { color: '#34D399', fontSize: 11, fontWeight: '700' },
+  histogramCard: {
+    backgroundColor: '#05070B',
+    borderRadius: 12,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#111827',
+    gap: 6,
+  },
+  histogramBars: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    height: 36,
+    gap: 2,
+  },
+  histBarCol: { flex: 1, justifyContent: 'flex-end', height: '100%' },
+  histBarFill: { width: '100%', borderRadius: 2 },
+  tabStrip: { flexDirection: 'row' },
+  studioTab: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    marginTop: 8,
-  },
-  customSliderButton: {
-    backgroundColor: '#1F2937',
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#0A0D14',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#1E293B',
+    marginRight: 7,
   },
-  customSliderBtnText: {
-    color: '#38BDF8',
-    fontSize: 18,
-    fontWeight: '800',
+  studioTabActive: { backgroundColor: '#38BDF8', borderColor: '#38BDF8' },
+  studioTabText: { color: '#94A3B8', fontSize: 11, fontWeight: '800' },
+  panelCard: {
+    backgroundColor: '#05070B',
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#1E293B',
+    gap: 10,
   },
-  customSliderBar: {
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  panelHeading: { color: '#38BDF8', fontSize: 10, fontWeight: '800', letterSpacing: 1.1 },
+  microLabel: { color: '#64748B', fontSize: 10, fontWeight: '800', letterSpacing: 0.9 },
+  microAction: { color: '#A78BFA', fontSize: 10, fontWeight: '800' },
+  sliderRow: { gap: 4 },
+  sliderLabel: { color: '#CBD5E1', fontSize: 12, fontWeight: '600' },
+  sliderValue: { color: '#38BDF8', fontSize: 11, fontWeight: '800' },
+  sliderControlLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  stepBtn: {
+    width: 28,
+    height: 26,
+    borderRadius: 8,
+    backgroundColor: '#0A0D14',
+    borderWidth: 1,
+    borderColor: '#1E293B',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  stepBtnText: { color: '#F8FAFC', fontSize: 15, fontWeight: '800' },
+  trackBg: {
     flex: 1,
-    height: 8,
-    backgroundColor: '#1F2937',
+    height: 6,
+    backgroundColor: '#0F172A',
     borderRadius: 4,
     overflow: 'hidden',
   },
-  customSliderFill: {
-    height: '100%',
-    backgroundColor: '#38BDF8',
-  },
-  compressPreviewRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#05070B',
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#1F2937',
-    marginVertical: 16,
-  },
-  compressPreviewBox: {
-    alignItems: 'center',
-    flex: 1,
-  },
-  compressBoxTitle: {
-    color: '#64748B',
-    fontSize: 11,
-    fontWeight: '600',
-    marginBottom: 4,
-  },
-  compressBoxVal: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  compressBoxValAccent: {
-    color: '#38BDF8',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  compressedResultCard: {
-    marginTop: 16,
-    backgroundColor: '#05070B',
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#38BDF8',
-    alignItems: 'center',
-  },
-  compressedResultImg: {
-    width: '100%',
-    height: 160,
-    borderRadius: 8,
-    marginVertical: 10,
-    backgroundColor: '#000000',
-  },
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 100,
-  },
-  sectionCard: {
+  trackFill: { height: '100%', backgroundColor: '#38BDF8' },
+  presetGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  presetCardItem: {
+    width: '48%',
     backgroundColor: '#0A0D14',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#1F2937',
-    padding: 16,
-    marginBottom: 16,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  sectionTitle: {
-    color: '#F8FAFC',
-    fontSize: 13,
-    fontWeight: '700',
-    letterSpacing: 0.8,
-  },
-  enhanceBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#0C4A6E',
-    paddingVertical: 6,
+    paddingVertical: 11,
     paddingHorizontal: 10,
-    borderRadius: 10,
-  },
-  enhanceText: {
-    color: '#38BDF8',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  promptInput: {
-    backgroundColor: '#05070B',
-    borderWidth: 1,
-    borderColor: '#334155',
     borderRadius: 12,
-    padding: 12,
-    color: '#FFFFFF',
-    fontSize: 14,
-    height: 90,
-    textAlignVertical: 'top',
-    marginBottom: 12,
-  },
-  toolbarRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  toolActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#111827',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#1F2937',
+    borderColor: '#1E293B',
   },
-  toolActionActive: {
-    borderColor: '#38BDF8',
-    backgroundColor: '#082F49',
-  },
-  toolActionText: {
-    color: '#94A3B8',
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  toolActionTextActive: {
-    color: '#38BDF8',
-  },
-  paramLabel: {
-    color: '#64748B',
-    fontSize: 11,
-    fontWeight: '700',
-    marginBottom: 8,
-    marginTop: 12,
-    letterSpacing: 0.5,
-  },
-  chipsScroll: {
-    flexDirection: 'row',
-  },
-  chip: {
-    backgroundColor: '#111827',
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    marginRight: 8,
-    borderWidth: 1,
-    borderColor: '#1F2937',
-  },
-  chipActive: {
-    backgroundColor: '#38BDF8',
-    borderColor: '#38BDF8',
-  },
-  chipText: {
-    color: '#94A3B8',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  chipTextActive: {
-    color: '#000000',
-    fontWeight: '700',
-  },
-  generateButton: {
-    backgroundColor: '#38BDF8',
-    borderRadius: 16,
-    paddingVertical: 16,
-    alignItems: 'center',
-    marginBottom: 24,
-    shadowColor: '#38BDF8',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-  },
-  generateButtonDisabled: {
-    backgroundColor: '#0284C7',
-    opacity: 0.8,
-  },
-  generatingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  spinningIcon: {
-    transform: [{ rotate: '45deg' }],
-  },
-  generateButtonText: {
-    color: '#000000',
-    fontSize: 15,
-    fontWeight: '800',
-    letterSpacing: 1,
-  },
-  gallerySection: {
-    marginBottom: 20,
-  },
-  galleryGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-    marginTop: 12,
-  },
-  galleryCard: {
-    width: (width - 44) / 2,
-    height: 160,
-    borderRadius: 14,
-    overflow: 'hidden',
-    backgroundColor: '#0A0D14',
-    borderWidth: 1,
-    borderColor: '#1F2937',
-  },
-  galleryImage: {
-    width: '100%',
-    height: '100%',
-  },
-  galleryBadge: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  galleryBadgeText: {
-    color: '#38BDF8',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  modalOverlay: {
+  presetCardItemActive: { backgroundColor: '#38BDF8', borderColor: '#38BDF8' },
+  presetCardTitle: { color: '#E2E8F0', fontSize: 11, fontWeight: '800' },
+  actionGridRow: { flexDirection: 'row', gap: 8 },
+  toolTile: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.95)',
+    flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'center',
-    alignItems: 'center',
-    padding: 16,
-  },
-  modalContent: {
-    width: '100%',
+    gap: 6,
     backgroundColor: '#0A0D14',
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#1F2937',
-    padding: 16,
-    alignItems: 'center',
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    width: '100%',
-    marginBottom: 12,
-  },
-  modalTitle: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
-    flex: 1,
-    marginRight: 10,
-  },
-  modalImage: {
-    width: '100%',
-    height: 300,
+    paddingVertical: 11,
     borderRadius: 12,
-    marginBottom: 12,
-    backgroundColor: '#000000',
+    borderWidth: 1,
+    borderColor: '#1E293B',
   },
-  modalMeta: {
-    width: '100%',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 16,
+  toolTileText: { color: '#E2E8F0', fontSize: 11, fontWeight: '700' },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  choiceChip: {
+    backgroundColor: '#0A0D14',
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#1E293B',
   },
-  modalMetaText: {
-    color: '#94A3B8',
-    fontSize: 11,
+  choiceChipActive: { backgroundColor: '#38BDF8', borderColor: '#38BDF8' },
+  choiceChipText: { color: '#CBD5E1', fontSize: 11, fontWeight: '700' },
+  textInput: {
+    backgroundColor: '#0A0D14',
+    color: '#F8FAFC',
+    borderRadius: 12,
+    padding: 11,
+    borderWidth: 1,
+    borderColor: '#1E293B',
+    fontSize: 13,
   },
-  modalMetaTime: {
-    color: '#64748B',
-    fontSize: 11,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    gap: 12,
-    width: '100%',
-  },
-  modalActionBtn: {
+  colorDot: { width: 26, height: 26, borderRadius: 13, borderWidth: 1, borderColor: '#1E293B' },
+  colorDotSelected: { borderWidth: 3, borderColor: '#FFFFFF' },
+  fullPrimaryBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#111827',
+    backgroundColor: '#38BDF8',
     paddingVertical: 12,
-    borderRadius: 12,
+    borderRadius: 13,
+  },
+  layerListRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#0A0D14',
+    padding: 10,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#38BDF8',
+    borderColor: '#1E293B',
   },
-  modalActionText: {
-    color: '#38BDF8',
-    fontSize: 13,
-    fontWeight: '700',
-  },
+  layerItemText: { fontSize: 12, fontWeight: '700' },
+  helperCopy: { color: '#94A3B8', fontSize: 12, lineHeight: 18 },
+  batchFileName: { color: '#E2E8F0', fontSize: 12, flex: 1, marginRight: 8 },
+  batchStatusText: { color: '#34D399', fontSize: 11, fontWeight: '800' },
 });

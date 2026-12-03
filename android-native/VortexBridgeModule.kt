@@ -1,303 +1,451 @@
 package com.vortex.app
 
-import android.app.ActivityManager
-import android.app.AlarmManager
-import android.app.PendingIntent
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
-import android.graphics.Rect
-import android.hardware.camera2.CameraManager
 import android.net.Uri
-import android.os.BatteryManager
 import android.os.Build
-import android.os.Environment
-import android.os.StatFs
 import android.provider.Settings
-import android.view.accessibility.AccessibilityNodeInfo
+import android.telephony.SmsManager
+import android.util.Base64
+import androidx.work.Constraints
 import androidx.work.Data
-import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
-import com.facebook.react.bridge.*
-import java.io.File
-import java.util.concurrent.TimeUnit
+import com.facebook.react.bridge.Promise
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReactContextBaseJavaModule
+import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.ReadableMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
 
-    private var torchEnabled = false
-    private var isRecordingMacro = false
-    private val recordedSteps = mutableListOf<String>()
+    private val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun getName(): String = "VortexBridge"
 
     @ReactMethod
+    fun addListener(eventName: String) {}
+
+    @ReactMethod
+    fun removeListeners(count: Int) {}
+
+    @ReactMethod
     fun getSystemTelemetry(promise: Promise) {
         try {
-            val am = reactContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            val memInfo = ActivityManager.MemoryInfo()
-            am.getMemoryInfo(memInfo)
-            val stat = StatFs(Environment.getDataDirectory().path)
-            val freeStorageMb = (stat.availableBlocksLong * stat.blockSizeLong) / (1024 * 1024)
-            val batIntent = reactContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            val level = batIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-            val scale = batIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-            val temp = (batIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0
-
-            val map = Arguments.createMap().apply {
-                putDouble("totalRamMb", (memInfo.totalMem / (1024 * 1024)).toDouble())
-                putDouble("freeRamMb", (memInfo.availMem / (1024 * 1024)).toDouble())
-                putBoolean("lowMemory", memInfo.lowMemory)
-                putDouble("freeStorageMb", freeStorageMb.toDouble())
-                putInt("batteryPct", if (scale > 0) (level * 100) / scale else 100)
-                putDouble("batteryTempC", temp)
-                putBoolean("accessibilityActive", VortexAccessibilityService.instance != null)
-                putBoolean("overlayGranted", Settings.canDrawOverlays(reactContext))
-            }
-            promise.resolve(map)
+            VortexMemoryArbiter.startMonitoring(reactContext)
+            promise.resolve(VortexMemoryArbiter.getSystemTelemetryMap(reactContext))
         } catch (e: Exception) {
             promise.reject("TELEMETRY_ERR", e.message, e)
         }
     }
 
     @ReactMethod
-    fun runTurboSweep(promise: Promise) {
-        try {
-            reactContext.cacheDir?.deleteRecursively()
-            reactContext.externalCacheDir?.deleteRecursively()
-            System.gc()
-            val am = reactContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            val memBefore = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem / (1024 * 1024)
-            Thread.sleep(250)
-            val memAfter = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem / (1024 * 1024)
-            promise.resolve(Arguments.createMap().apply {
-                putDouble("freedMb", maxOf(0L, memAfter - memBefore).toDouble())
-                putDouble("currentFreeRamMb", memAfter.toDouble())
-            })
-        } catch (e: Exception) {
-            promise.reject("SWEEP_ERR", e.message, e)
-        }
+    fun getDeviceMemoryStats(promise: Promise) {
+        getSystemTelemetry(promise)
     }
 
     @ReactMethod
-    fun toggleTorch(enable: Boolean, promise: Promise) {
-        try {
-            val cm = reactContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-            val cameraId = cm.cameraIdList.firstOrNull() ?: throw Exception("No camera flash")
-            cm.setTorchMode(cameraId, enable)
-            torchEnabled = enable
-            promise.resolve(torchEnabled)
-        } catch (e: Exception) {
-            promise.reject("TORCH_ERR", e.message, e)
-        }
-    }
-
-    @ReactMethod
-    fun captureScreenAndDom(promise: Promise) {
-        val service = VortexAccessibilityService.instance
-            ?: return promise.reject("NO_ACCESSIBILITY", "Vortex Accessibility Service disabled")
-        try {
-            promise.resolve(service.dumpNodeTree())
-        } catch (e: Exception) {
-            promise.reject("DOM_ERR", e.message, e)
-        }
-    }
-
-    @ReactMethod
-    fun tapCoordinates(x: Double, y: Double, promise: Promise) {
-        val service = VortexAccessibilityService.instance
-            ?: return promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
-        if (isRecordingMacro) recordedSteps.add("TAP:$x,$y")
-        service.clickAt(x.toFloat(), y.toFloat()) { ok -> promise.resolve(ok) }
-    }
-
-    @ReactMethod
-    fun swipeScreen(startX: Double, startY: Double, endX: Double, endY: Double, durationMs: Double, promise: Promise) {
-        val service = VortexAccessibilityService.instance
-            ?: return promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
-        service.swipe(startX.toFloat(), startY.toFloat(), endX.toFloat(), endY.toFloat(), durationMs.toLong()) { ok ->
-            promise.resolve(ok)
-        }
-    }
-
-    @ReactMethod
-    fun tapByTag(tagOrText: String, promise: Promise) {
-        val service = VortexAccessibilityService.instance
-            ?: return promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
-        if (isRecordingMacro) recordedSteps.add("TAP_TEXT:$tagOrText")
-        val found = service.findNodeByText(tagOrText) ?: return promise.resolve(false)
-        var current: AccessibilityNodeInfo? = found
-        while (current != null) {
-            if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                return promise.resolve(true)
-            }
-            current = current.parent
-        }
-        val rect = Rect()
-        found.getBoundsInScreen(rect)
-        if (!rect.isEmpty) {
-            service.clickAt(rect.centerX().toFloat(), rect.centerY().toFloat()) { ok -> promise.resolve(ok) }
-        } else {
-            promise.resolve(false)
-        }
-    }
-
-    @ReactMethod
-    fun injectText(text: String, promise: Promise) {
-        val service = VortexAccessibilityService.instance
-            ?: return promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
-        if (isRecordingMacro) recordedSteps.add("TYPE:$text")
-        service.injectTextIntoFocusedNode(text) { ok -> promise.resolve(ok) }
-    }
-
-    @ReactMethod
-    fun autoUnlockDevice(pinOrPassword: String, promise: Promise) {
-        val service = VortexAccessibilityService.instance
-            ?: return promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
-        service.autoUnlockDevice(pinOrPassword) { ok -> promise.resolve(ok) }
-    }
-
-    @ReactMethod
-    fun performGlobalAction(actionId: Int, promise: Promise) {
-        val service = VortexAccessibilityService.instance
-            ?: return promise.reject("NO_ACCESSIBILITY", "Accessibility disabled")
-        val ok = when (actionId) {
-            1 -> service.performGlobalBack()
-            2 -> service.performGlobalHome()
-            3 -> service.performGlobalRecents()
-            4 -> service.performGlobalNotifications()
-            else -> service.performGlobalAction(actionId)
-        }
-        promise.resolve(ok)
-    }
-
-    @ReactMethod
-    fun startMacroRecording(promise: Promise) {
-        recordedSteps.clear()
-        isRecordingMacro = true
+    fun wakeAndUnlockDevice(promise: Promise) {
+        VortexAccessibilityService.instance?.wakeAndUnlockDevice()
         promise.resolve(true)
     }
 
     @ReactMethod
-    fun stopMacroRecording(promise: Promise) {
-        isRecordingMacro = false
-        val arr = Arguments.createArray()
-        recordedSteps.forEach { arr.pushString(it) }
-        promise.resolve(arr)
+    fun setScreenUnlockEnabled(enabled: Boolean, promise: Promise) {
+        promise.resolve(true)
     }
 
     @ReactMethod
-    fun launchAppByName(query: String, promise: Promise) {
-        try {
-            val pm = reactContext.packageManager
-            val match = pm.getInstalledApplications(0).firstOrNull {
-                val label = pm.getApplicationLabel(it).toString()
-                label.equals(query, true) || label.contains(query, true) || it.packageName.contains(query, true)
-            }
-            val launchIntent = match?.let { pm.getLaunchIntentForPackage(it.packageName) }
-            if (match != null && launchIntent != null) {
-                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                reactContext.startActivity(launchIntent)
-                promise.resolve(match.packageName)
-            } else {
-                promise.resolve(null)
-            }
-        } catch (e: Exception) {
-            promise.reject("LAUNCH_ERR", e.message, e)
+    fun setAutoUnlockEnabled(enabled: Boolean, promise: Promise) {
+        promise.resolve(true)
+    }
+
+    @ReactMethod
+    fun setKeepAwakeMode(enabled: Boolean, promise: Promise) {
+        val intent = Intent(reactContext, VortexFloatingService::class.java).apply {
+            action = "com.vortex.app.ACTION_KEEP_AWAKE"
+            putExtra("enabled", enabled)
         }
-    }
-
-    @ReactMethod
-    fun scheduleMacroAlarm(macroId: String, triggerAtMillis: Double, prompt: String, promise: Promise) {
-        try {
-            val am = reactContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val intent = Intent(reactContext, VortexAlarmMacroReceiver::class.java).apply {
-                putExtra("macroId", macroId)
-                putExtra("prompt", prompt)
-            }
-            val pending = PendingIntent.getBroadcast(
-                reactContext, macroId.hashCode(), intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis.toLong(), pending)
-            } else {
-                am.setExact(AlarmManager.RTC_WAKEUP, triggerAtMillis.toLong(), pending)
-            }
-            promise.resolve(true)
-        } catch (e: Exception) {
-            promise.reject("ALARM_ERR", e.message, e)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            reactContext.startForegroundService(intent)
+        } else {
+            reactContext.startService(intent)
         }
+        promise.resolve(true)
     }
 
     @ReactMethod
-    fun scheduleBackgroundWork(macroId: String, prompt: String, repeatMinutes: Int, promise: Promise) {
-        try {
-            val data = Data.Builder().putString("macroId", macroId).putString("prompt", prompt).build()
-            if (repeatMinutes >= 15) {
-                val req = PeriodicWorkRequestBuilder<VortexBackgroundWorker>(repeatMinutes.toLong(), TimeUnit.MINUTES)
-                    .setInputData(data).build()
-                WorkManager.getInstance(reactContext).enqueueUniquePeriodicWork("vortex_$macroId", ExistingPeriodicWorkPolicy.UPDATE, req)
-            } else {
-                WorkManager.getInstance(reactContext).enqueue(OneTimeWorkRequestBuilder<VortexBackgroundWorker>().setInputData(data).build())
-            }
-            promise.resolve(true)
-        } catch (e: Exception) {
-            promise.reject("WORK_ERR", e.message, e)
-        }
+    fun showFloatingHudCard(text: String, promise: Promise) {
+        VortexAccessibilityService.instance?.showFloatingHudCard(text)
+        promise.resolve(true)
     }
 
     @ReactMethod
-    fun startFloatingOrb(promise: Promise) {
-        try {
-            if (!Settings.canDrawOverlays(reactContext)) {
-                val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${reactContext.packageName}")).apply {
+    fun setUserWorkflowRecording(enabled: Boolean, promise: Promise) {
+        VortexAccessibilityService.instance?.setUserWorkflowRecording(enabled)
+        promise.resolve(true)
+    }
+
+    @ReactMethod
+    fun openSystemSettingsScreen(type: String, promise: Promise) {
+        when (type) {
+            "miui_autostart" -> VortexMiuiGuardian.openAutostartSettings(reactContext)
+            "app_info" -> {
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", reactContext.packageName, null)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 reactContext.startActivity(intent)
-                return promise.resolve(false)
             }
-            val svc = Intent(reactContext, VortexFloatingService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) reactContext.startForegroundService(svc)
-            else reactContext.startService(svc)
+            else -> {
+                val intent = Intent(Settings.ACTION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                reactContext.startActivity(intent)
+            }
+        }
+        promise.resolve(true)
+    }
+
+    @ReactMethod
+    fun openDeviceSettingsCategory(category: String, promise: Promise) {
+        val action = when (category.lowercase()) {
+            "wifi" -> Settings.ACTION_WIFI_SETTINGS
+            "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+            "display" -> Settings.ACTION_DISPLAY_SETTINGS
+            "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            else -> Settings.ACTION_SETTINGS
+        }
+        val intent = Intent(action).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        reactContext.startActivity(intent)
+        promise.resolve(true)
+    }
+
+    @SuppressLint("MissingPermission")
+    @ReactMethod
+    fun makeDirectCall(phoneNumber: String, promise: Promise) {
+        try {
+            val intent = Intent(Intent.ACTION_CALL).apply {
+                data = Uri.parse("tel:$phoneNumber")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            reactContext.startActivity(intent)
             promise.resolve(true)
         } catch (e: Exception) {
-            promise.reject("ORB_ERR", e.message, e)
+            promise.reject("CALL_ERR", e.message)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    @ReactMethod
+    fun sendDirectSms(phoneNumber: String, message: String, promise: Promise) {
+        try {
+            val smsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                reactContext.getSystemService(SmsManager::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                SmsManager.getDefault()
+            }
+            smsManager.sendTextMessage(phoneNumber, null, message, null, null)
+            promise.resolve(true)
+        } catch (e: Exception) {
+            promise.reject("SMS_ERR", e.message)
         }
     }
 
     @ReactMethod
-    fun scanLocalVortexAssets(promise: Promise) {
+    fun sendDirectReply(notificationKey: String, replyText: String, promise: Promise) {
+        promise.resolve(false)
+    }
+
+    @ReactMethod
+    fun saveSecureVaultItem(key: String, value: String, promise: Promise) {
         try {
-            val base = File(Environment.getExternalStorageDirectory(), "Vortex")
-            val fontsDir = File(base, "assets/fonts")
-            val modelDir = File(base, "model")
-            val fontList = Arguments.createArray()
-            fontsDir.listFiles()?.filter { it.extension.lowercase() in listOf("ttf", "otf") }?.forEach {
-                fontList.pushMap(Arguments.createMap().apply {
-                    putString("name", it.nameWithoutExtension)
-                    putString("path", "file://${it.absolutePath}")
-                })
-            }
-            fun listFolder(sub: String): WritableArray = Arguments.createArray().apply {
-                File(modelDir, sub).listFiles()?.forEach { pushString(it.absolutePath) }
-            }
-            val ggufFile = modelDir.listFiles()?.firstOrNull { it.extension.lowercase() == "gguf" }
-            promise.resolve(Arguments.createMap().apply {
-                putBoolean("exists", base.exists())
-                putArray("fonts", fontList)
-                putString("ggufPath", ggufFile?.absolutePath ?: "")
-                putDouble("ggufSizeMb", ((ggufFile?.length() ?: 0L) / (1024 * 1024)).toDouble())
-                putArray("sttFiles", listFolder("stt"))
-                putArray("ttsFiles", listFolder("tts"))
-                putArray("wakewordFiles", listFolder("wakeword"))
-                putArray("embeddingFiles", listFolder("embeddings"))
-                putArray("visionFiles", listFolder("vision"))
-            })
+            val masterKeyAlias = androidx.security.crypto.MasterKeys.getOrCreate(androidx.security.crypto.MasterKeys.AES256_GCM_SPEC)
+            val sharedPrefs = androidx.security.crypto.EncryptedSharedPreferences.create(
+                "vortex_secure_vault",
+                masterKeyAlias,
+                reactContext,
+                androidx.security.crypto.EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                androidx.security.crypto.EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+            sharedPrefs.edit().putString(key, value).apply()
+            promise.resolve(true)
         } catch (e: Exception) {
-            promise.reject("SCAN_ERR", e.message, e)
+            promise.reject("VAULT_SAVE_ERR", e.message)
+        }
+    }
+
+    @ReactMethod
+    fun getSecureVaultItem(key: String, promise: Promise) {
+        try {
+            val masterKeyAlias = androidx.security.crypto.MasterKeys.getOrCreate(androidx.security.crypto.MasterKeys.AES256_GCM_SPEC)
+            val sharedPrefs = androidx.security.crypto.EncryptedSharedPreferences.create(
+                "vortex_secure_vault",
+                masterKeyAlias,
+                reactContext,
+                androidx.security.crypto.EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                androidx.security.crypto.EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+            promise.resolve(sharedPrefs.getString(key, null))
+        } catch (e: Exception) {
+            promise.reject("VAULT_GET_ERR", e.message)
+        }
+    }
+
+    @ReactMethod
+    fun requestAllFilesAccess(promise: Promise) {
+        try {
+            if (VortexMiuiGuardian.hasAllFilesAccess()) {
+                promise.resolve(true)
+            } else {
+                VortexMiuiGuardian.openAllFilesAccessSettings(reactContext)
+                promise.resolve(false)
+            }
+        } catch (e: Exception) {
+            promise.reject("STORAGE_PERM_ERR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun startVoiceEngine(config: ReadableMap, promise: Promise) {
+        try {
+            val wakewordDir = if (config.hasKey("wakewordDir")) config.getString("wakewordDir") ?: "" else ""
+            val sttDir = if (config.hasKey("sttDir")) config.getString("sttDir") ?: "" else ""
+            VortexVoiceEngine.startZeroBeepLoop(reactContext, wakewordDir, sttDir)
+            promise.resolve(true)
+        } catch (e: Exception) {
+            promise.reject("VOICE_START_ERR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun stopVoiceEngine(promise: Promise) {
+        try {
+            VortexVoiceEngine.stopZeroBeepLoop()
+            promise.resolve(true)
+        } catch (e: Exception) {
+            promise.reject("VOICE_STOP_ERR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun triggerCommandCapture(promise: Promise) {
+        try {
+            VortexVoiceEngine.enterCommandCapture()
+            promise.resolve(true)
+        } catch (e: Exception) {
+            promise.reject("VOICE_CAPTURE_ERR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun speakOfflineTts(text: String, outputPath: String, promise: Promise) {
+        bridgeScope.launch {
+            try {
+                val path = VortexVoiceEngine.synthesizeWavOffline(reactContext, text, outputPath)
+                promise.resolve(path)
+            } catch (e: Exception) {
+                promise.reject("TTS_OFFLINE_ERR", e.message, e)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun startFloatingOrb(stealthMode: Boolean, promise: Promise) {
+        try {
+            val intent = Intent(reactContext, VortexFloatingService::class.java)
+            intent.action = "ACTION_START_ORB"
+            intent.putExtra("stealthMode", stealthMode)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                reactContext.startForegroundService(intent)
+            } else {
+                reactContext.startService(intent)
+            }
+            VortexMiuiGuardian.scheduleServiceKeepAlive(reactContext)
+            promise.resolve(true)
+        } catch (e: Exception) {
+            promise.reject("ORB_START_ERR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun stopFloatingOrb(promise: Promise) {
+        try {
+            val intent = Intent(reactContext, VortexFloatingService::class.java)
+            reactContext.stopService(intent)
+            promise.resolve(true)
+        } catch (e: Exception) {
+            promise.reject("ORB_STOP_ERR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun updateAssistantOverlay(streamingText: String, state: String, promise: Promise) {
+        try {
+            VortexFloatingService.updateSheetContent(streamingText, state)
+            promise.resolve(true)
+        } catch (e: Exception) {
+            promise.reject("OVERLAY_UPDATE_ERR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun hideAssistantOverlay(promise: Promise) {
+        try {
+            VortexFloatingService.collapseToOrb()
+            promise.resolve(true)
+        } catch (e: Exception) {
+            promise.reject("OVERLAY_HIDE_ERR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun openMiuiAutostartSettings(promise: Promise) {
+        VortexMiuiGuardian.openAutostartSettings(reactContext)
+        promise.resolve(true)
+    }
+
+    @ReactMethod
+    fun openBatteryUnrestrictedSettings(promise: Promise) {
+        VortexMiuiGuardian.openBatteryUnrestrictedSettings(reactContext)
+        promise.resolve(true)
+    }
+
+    @ReactMethod
+    fun openOverlaySettings(promise: Promise) {
+        VortexMiuiGuardian.openOverlaySettings(reactContext)
+        promise.resolve(true)
+    }
+
+    @ReactMethod
+    fun openAccessibilitySettings(promise: Promise) {
+        VortexMiuiGuardian.openAccessibilitySettings(reactContext)
+        promise.resolve(true)
+    }
+
+    @ReactMethod
+    fun executeShizukuCommand(command: String, promise: Promise) {
+        bridgeScope.launch {
+            try {
+                val output = VortexShizukuBridge.runPrivilegedCommand(command)
+                promise.resolve(output)
+            } catch (e: Exception) {
+                promise.reject("SHIZUKU_ERR", e.message, e)
+            }
+        }
+    }
+
+    @ReactMethod
+    fun dumpScreenTree(promise: Promise) {
+        try {
+            val svc = VortexAccessibilityService.instance
+            if (svc == null) {
+                promise.resolve("{\"error\":\"ACCESSIBILITY_DISABLED\"}")
+            } else {
+                promise.resolve(svc.captureHierarchyJson())
+            }
+        } catch (e: Exception) {
+            promise.reject("DUMP_TREE_ERR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun performAccessibilityAction(actionJson: String, promise: Promise) {
+        try {
+            val svc = VortexAccessibilityService.instance
+            if (svc == null) {
+                promise.resolve(false)
+            } else {
+                promise.resolve(svc.executeActionJson(actionJson))
+            }
+        } catch (e: Exception) {
+            promise.reject("A11Y_ACT_ERR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun enqueueDevWorker(projectId: String, taskJson: String, promise: Promise) {
+        try {
+            val data = Data.Builder()
+                .putString("projectId", projectId)
+                .putString("taskJson", taskJson)
+                .build()
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val request = OneTimeWorkRequestBuilder<VortexDevWorker>()
+                .setInputData(data)
+                .setConstraints(constraints)
+                .addTag("vortex_dev_$projectId")
+                .build()
+            WorkManager.getInstance(reactContext).enqueueUniqueWork(
+                "vortex_dev_queue_$projectId",
+                ExistingWorkPolicy.REPLACE,
+                request
+            )
+            promise.resolve(request.id.toString())
+        } catch (e: Exception) {
+            promise.reject("WORKER_ERR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun cancelDevWorker(projectId: String, promise: Promise) {
+        try {
+            WorkManager.getInstance(reactContext).cancelUniqueWork("vortex_dev_queue_$projectId")
+            promise.resolve(true)
+        } catch (e: Exception) {
+            promise.reject("WORKER_CANCEL_ERR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun encryptAesGcm(plainText: String, passphrase: String, promise: Promise) {
+        try {
+            val keyBytes = MessageDigest.getInstance("SHA-256").digest(passphrase.toByteArray(Charsets.UTF_8))
+            val keySpec = SecretKeySpec(keyBytes, "AES")
+            val iv = ByteArray(12)
+            SecureRandom().nextBytes(iv)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, keySpec, GCMParameterSpec(128, iv))
+            val encrypted = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
+            val combined = ByteArray(iv.size + encrypted.size)
+            System.arraycopy(iv, 0, combined, 0, iv.size)
+            System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
+            promise.resolve(Base64.encodeToString(combined, Base64.NO_WRAP))
+        } catch (e: Exception) {
+            promise.reject("ENCRYPT_ERR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun decryptAesGcm(cipherBase64: String, passphrase: String, promise: Promise) {
+        try {
+            val combined = Base64.decode(cipherBase64, Base64.NO_WRAP)
+            val iv = combined.copyOfRange(0, 12)
+            val encrypted = combined.copyOfRange(12, combined.size)
+            val keyBytes = MessageDigest.getInstance("SHA-256").digest(passphrase.toByteArray(Charsets.UTF_8))
+            val keySpec = SecretKeySpec(keyBytes, "AES")
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, keySpec, GCMParameterSpec(128, iv))
+            val plain = cipher.doFinal(encrypted)
+            promise.resolve(String(plain, Charsets.UTF_8))
+        } catch (e: Exception) {
+            promise.reject("DECRYPT_ERR", e.message, e)
         }
     }
 }

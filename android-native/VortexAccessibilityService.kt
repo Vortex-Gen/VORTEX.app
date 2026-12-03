@@ -4,16 +4,20 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.graphics.Rect
-import android.os.Build
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.facebook.react.ReactApplication
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.modules.core.DeviceEventManagerModule
+import org.json.JSONArray
+import org.json.JSONObject
 
 class VortexAccessibilityService : AccessibilityService() {
 
     companion object {
-        var instance: VortexAccessibilityService? = null
-            private set
+        @Volatile var instance: VortexAccessibilityService? = null
+        @Volatile var isRecordingMacro: Boolean = false
     }
 
     override fun onServiceConnected() {
@@ -21,367 +25,202 @@ class VortexAccessibilityService : AccessibilityService() {
         instance = this
     }
 
-    override fun onUnbind(intent: android.content.Intent?): Boolean {
-        instance = null
-        return super.onUnbind(intent)
-    }
-
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        try {
-            if (event == null) return
-            val eventType = event.eventType
-            if (eventType == AccessibilityEvent.TYPE_VIEW_CLICKED || eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
-                val sourceNode = event.source
-                sourceNode?.recycle()
-            }
-        } catch (e: Exception) {
+        if (!isRecordingMacro || event == null) return
+        val type = event.eventType
+        if (type != AccessibilityEvent.TYPE_VIEW_CLICKED && type != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
+            return
         }
+        val source = event.source ?: return
+        val rect = Rect()
+        source.getBoundsInScreen(rect)
+        val dm = resources.displayMetrics
+        val normX = if (dm.widthPixels > 0) rect.centerX().toFloat() / dm.widthPixels else 0.5f
+        val normY = if (dm.heightPixels > 0) rect.centerY().toFloat() / dm.heightPixels else 0.5f
+
+        val stepObj = JSONObject().apply {
+            put("action", if (type == AccessibilityEvent.TYPE_VIEW_CLICKED) "TAP" else "TYPE")
+            put("packageName", event.packageName?.toString() ?: "")
+            put("viewId", source.viewIdResourceName ?: "")
+            put("textAnchor", source.text?.toString() ?: "")
+            put("contentDescription", source.contentDescription?.toString() ?: "")
+            put("normX", normX.toDouble())
+            put("normY", normY.toDouble())
+            put("typedText", if (type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) event.text?.joinToString("") ?: "" else "")
+            put("timestamp", System.currentTimeMillis())
+        }
+        emitMacroStep(stepObj.toString())
     }
 
     override fun onInterrupt() {
+    }
+
+    override fun onDestroy() {
         instance = null
+        super.onDestroy()
     }
 
-    fun clickAt(x: Float, y: Float, callback: (Boolean) -> Unit) {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                val path = Path().apply {
-                    moveTo(x, y)
+    fun captureHierarchyJson(): String {
+        val root = rootInActiveWindow ?: return "{\"nodes\":[]}"
+        val dm = resources.displayMetrics
+        val nodesArray = JSONArray()
+        traverseNode(root, nodesArray, 0, dm.widthPixels.coerceAtLeast(1), dm.heightPixels.coerceAtLeast(1))
+        val result = JSONObject().apply {
+            put("packageName", root.packageName?.toString() ?: "")
+            put("screenWidth", dm.widthPixels)
+            put("screenHeight", dm.heightPixels)
+            put("nodes", nodesArray)
+        }
+        return result.toString()
+    }
+
+    private fun traverseNode(
+        node: AccessibilityNodeInfo?,
+        out: JSONArray,
+        depth: Int,
+        screenW: Int,
+        screenH: Int
+    ) {
+        if (node == null || depth > 14 || out.length() >= 180) return
+        val text = node.text?.toString()?.trim() ?: ""
+        val desc = node.contentDescription?.toString()?.trim() ?: ""
+        val viewId = node.viewIdResourceName ?: ""
+        if (text.isNotEmpty() || desc.isNotEmpty() || node.isClickable || node.isEditable) {
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            if (rect.width() > 0 && rect.height() > 0) {
+                val obj = JSONObject().apply {
+                    put("id", viewId)
+                    put("cls", node.className?.toString()?.substringAfterLast('.') ?: "")
+                    put("txt", text)
+                    put("desc", desc)
+                    put("clickable", node.isClickable)
+                    put("editable", node.isEditable)
+                    put("normX", rect.centerX().toDouble() / screenW)
+                    put("normY", rect.centerY().toDouble() / screenH)
                 }
-                val stroke = GestureDescription.StrokeDescription(path, 0, 50)
-                val desc = GestureDescription.Builder().addStroke(stroke).build()
-                dispatchGesture(desc, object : GestureResultCallback() {
-                    override fun onCompleted(gestureDescription: GestureDescription?) {
-                        super.onCompleted(gestureDescription)
-                        try { callback(true) } catch (e: Exception) {}
-                    }
-                    override fun onCancelled(gestureDescription: GestureDescription?) {
-                        super.onCancelled(gestureDescription)
-                        try { callback(false) } catch (e: Exception) {}
-                    }
-                }, null)
-            } else {
-                callback(false)
+                out.put(obj)
             }
-        } catch (e: Exception) {
-            callback(false)
+        }
+        for (i in 0 until node.childCount) {
+            traverseNode(node.getChild(i), out, depth + 1, screenW, screenH)
         }
     }
 
-    fun swipe(startX: Float, startY: Float, endX: Float, endY: Float, durationMs: Long, callback: (Boolean) -> Unit) {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                val path = Path().apply {
-                    moveTo(startX, startY)
-                    cubicTo(
-                        startX + (endX - startX) * 0.25f,
-                        startY + (endY - startY) * 0.1f - 30f,
-                        startX + (endX - startX) * 0.75f,
-                        startY + (endY - startY) * 0.9f + 30f,
-                        endX,
-                        endY
-                    )
-                }
-                val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
-                val desc = GestureDescription.Builder().addStroke(stroke).build()
-                dispatchGesture(desc, object : GestureResultCallback() {
-                    override fun onCompleted(gestureDescription: GestureDescription?) {
-                        super.onCompleted(gestureDescription)
-                        try { callback(true) } catch (e: Exception) {}
-                    }
-                    override fun onCancelled(gestureDescription: GestureDescription?) {
-                        super.onCancelled(gestureDescription)
-                        try { callback(false) } catch (e: Exception) {}
-                    }
-                }, null)
-            } else {
-                callback(false)
-            }
-        } catch (e: Exception) {
-            callback(false)
-        }
+    fun injectTextIntoFocusedNode(text: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findFirstEditable(root) ?: return false
+        val args = Bundle()
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        return focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
-    fun performGlobalBack(): Boolean {
-        try {
-            return performGlobalAction(GLOBAL_ACTION_BACK)
-        } catch (e: Exception) {
-            return false
-        }
-    }
-
-    fun performGlobalHome(): Boolean {
-        try {
-            return performGlobalAction(GLOBAL_ACTION_HOME)
-        } catch (e: Exception) {
-            return false
-        }
-    }
-
-    fun performGlobalRecents(): Boolean {
-        try {
-            return performGlobalAction(GLOBAL_ACTION_RECENTS)
-        } catch (e: Exception) {
-            return false
-        }
-    }
-
-    fun performGlobalNotifications(): Boolean {
-        try {
-            return performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
-        } catch (e: Exception) {
-            return false
-        }
-    }
-
-    fun dumpNodeTree(): String {
-        try {
-            val root = rootInActiveWindow ?: return "{}"
-            val sb = StringBuilder()
-            sb.append("{")
-            sb.append("\"root\":")
-            dumpNodeJson(root, 0, sb)
-            sb.append("}")
-            root.recycle()
-            return sb.toString()
-        } catch (e: Exception) {
-            return "{}"
-        }
-    }
-
-    private fun dumpNodeJson(node: AccessibilityNodeInfo, depth: Int, sb: StringBuilder) {
-        try {
-            if (depth > 25) {
-                sb.append("{\"className\":\"MaxDepthExceeded\",\"viewId\":\"\",\"text\":\"\",\"desc\":\"\",\"clickable\":false,\"editable\":false,\"bounds\":{\"left\":0,\"top\":0,\"right\":0,\"bottom\":0},\"children\":[]}")
-                return
-            }
-            val className = node.className?.toString()?.replace("\"", "\\\"") ?: ""
-            val viewId = node.viewIdResourceName?.toString()?.replace("\"", "\\\"") ?: ""
-            val text = node.text?.toString()?.replace("\"", "\\\"") ?: ""
-            val desc = node.contentDescription?.toString()?.replace("\"", "\\\"") ?: ""
-            val isClickable = node.isClickable
-            val isEditable = node.isEditable
-            val bounds = Rect()
-            node.getBoundsInScreen(bounds)
-
-            sb.append("{")
-            sb.append("\"className\":\"$className\",")
-            sb.append("\"viewId\":\"$viewId\",")
-            sb.append("\"text\":\"$text\",")
-            sb.append("\"desc\":\"$desc\",")
-            sb.append("\"clickable\":$isClickable,")
-            sb.append("\"editable\":$isEditable,")
-            sb.append("\"bounds\":{\"left\":${bounds.left},\"top\":${bounds.top},\"right\":${bounds.right},\"bottom\":${bounds.bottom}},")
-            sb.append("\"children\":[")
-
-            val childCount = node.childCount
-            for (i in 0 until childCount) {
-                try {
-                    val child = node.getChild(i)
-                    if (child != null) {
-                        dumpNodeJson(child, depth + 1, sb)
-                        if (i < childCount - 1) {
-                            sb.append(",")
-                        }
-                        child.recycle()
-                    }
-                } catch (ex: Exception) {
-                }
-            }
-            sb.append("]")
-            sb.append("}")
-        } catch (e: Exception) {
-            sb.append("{\"className\":\"Error\",\"viewId\":\"\",\"text\":\"\",\"desc\":\"\",\"clickable\":false,\"editable\":false,\"bounds\":{\"left\":0,\"top\":0,\"right\":0,\"bottom\":0},\"children\":[]}")
-        }
-    }
-
-    fun findNodeByText(text: String): AccessibilityNodeInfo? {
-        try {
-            val root = rootInActiveWindow ?: return null
-            val result = searchNodeByTextRecursive(root, text)
-            if (result != root) {
-                root.recycle()
-            }
-            return result
-        } catch (e: Exception) {
-            return null
-        }
-    }
-
-    private fun searchNodeByTextRecursive(node: AccessibilityNodeInfo, text: String): AccessibilityNodeInfo? {
-        try {
-            val nodeText = node.text?.toString() ?: ""
-            val nodeDesc = node.contentDescription?.toString() ?: ""
-            if (nodeText.contains(text, true) || nodeDesc.contains(text, true)) {
-                return node
-            }
-            for (i in 0 until node.childCount) {
-                try {
-                    val child = node.getChild(i)
-                    if (child != null) {
-                        val found = searchNodeByTextRecursive(child, text)
-                        if (found != null) {
-                            return found
-                        }
-                        child.recycle()
-                    }
-                } catch (ex: Exception) {
-                }
-            }
-        } catch (e: Exception) {
+    private fun findFirstEditable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (node.isEditable) return node
+        for (i in 0 until node.childCount) {
+            val found = findFirstEditable(node.getChild(i))
+            if (found != null) return found
         }
         return null
     }
 
-    fun inputText(node: AccessibilityNodeInfo, text: String): Boolean {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Lollipop) {
-                val arguments = Bundle().apply {
-                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-                }
-                return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+    fun executeActionJson(actionJson: String): Boolean {
+        val obj = JSONObject(actionJson)
+        val dm = resources.displayMetrics
+        return when (obj.optString("type").uppercase()) {
+            "TAP" -> {
+                val x = (obj.optDouble("normX", 0.5) * dm.widthPixels).toFloat()
+                val y = (obj.optDouble("normY", 0.5) * dm.heightPixels).toFloat()
+                dispatchBezierTap(x, y)
             }
-        } catch (e: Exception) {
-        }
-        return false
-    }
-
-    fun injectTextIntoFocusedNode(text: String, callback: (Boolean) -> Unit) {
-        try {
-            val root = rootInActiveWindow
-            if (root == null) {
-                callback(false)
-                return
+            "SWIPE" -> {
+                val x1 = (obj.optDouble("x1", 0.5) * dm.widthPixels).toFloat()
+                val y1 = (obj.optDouble("y1", 0.8) * dm.heightPixels).toFloat()
+                val x2 = (obj.optDouble("x2", 0.5) * dm.widthPixels).toFloat()
+                val y2 = (obj.optDouble("y2", 0.2) * dm.heightPixels).toFloat()
+                dispatchBezierSwipe(x1, y1, x2, y2, obj.optLong("durationMs", 280L))
             }
-            val focusedNode = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            if (focusedNode != null && focusedNode.isEditable) {
-                val success = inputText(focusedNode, text)
-                focusedNode.recycle()
-                root.recycle()
-                callback(success)
-                return
+            "TYPE" -> injectTextIntoFocusedNode(obj.optString("text", ""))
+            "BACK" -> performGlobalAction(GLOBAL_ACTION_BACK)
+            "HOME" -> performGlobalAction(GLOBAL_ACTION_HOME)
+            "RECENTS" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+            "RECORD_START" -> {
+                isRecordingMacro = true
+                true
             }
-            val editableNode = findEditableNodeRecursive(root)
-            if (editableNode != null) {
-                val success = inputText(editableNode, text)
-                editableNode.recycle()
-                root.recycle()
-                callback(success)
-                return
+            "RECORD_STOP" -> {
+                isRecordingMacro = false
+                true
             }
-            root.recycle()
-            callback(false)
-        } catch (e: Exception) {
-            callback(false)
+            else -> false
         }
     }
 
-    private fun findEditableNodeRecursive(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        try {
-            if (node.isEditable && node.isEnabled) {
-                return node
-            }
-            for (i in 0 until node.childCount) {
-                try {
-                    val child = node.getChild(i)
-                    if (child != null) {
-                        val found = findEditableNodeRecursive(child)
-                        if (found != null) {
-                            return found
-                        }
-                        child.recycle()
-                    }
-                } catch (ex: Exception) {
-                }
-            }
-        } catch (e: Exception) {
+    private fun dispatchBezierTap(x: Float, y: Float): Boolean {
+        val path = Path().apply {
+            moveTo((x - 3f).coerceAtLeast(1f), (y - 3f).coerceAtLeast(1f))
+            quadTo(x - 1f, y + 2f, x, y)
         }
-        return null
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 120L)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return dispatchGesture(gesture, null, null)
     }
 
-    fun autoUnlockDevice(pinOrPassword: String, callback: (Boolean) -> Unit) {
+    private fun dispatchBezierSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean {
+        val ctrlX = (x1 + x2) / 2f + 18f
+        val ctrlY = (y1 + y2) / 2f
+        val path = Path().apply {
+            moveTo(x1, y1)
+            quadTo(ctrlX, ctrlY, x2, y2)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(100L))
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return dispatchGesture(gesture, null, null)
+    }
+
+    fun emitMacroStep(stepJson: String) {
         try {
-            val root = rootInActiveWindow
-            if (root == null) {
-                callback(false)
-                return
+            val reactApp = application as? ReactApplication ?: return
+            val ctx = reactApp.reactNativeHost.reactInstanceManager.currentReactContext ?: return
+            if (ctx.hasActiveReactInstance()) {
+                val map = Arguments.createMap()
+                map.putString("stepJson", stepJson)
+                ctx.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                    .emit("VORTEX_USER_STEP_RECORDED", map)
             }
-            val passwordNode = findPasswordNodeRecursive(root)
-            if (passwordNode != null) {
-                val success = inputText(passwordNode, pinOrPassword)
-                passwordNode.recycle()
-                root.recycle()
-                if (success) {
-                    try {
-                        val enterNode = findNodeByText("Enter") ?: findNodeByText("OK")
-                        if (enterNode != null) {
-                            enterNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                            enterNode.recycle()
-                        }
-                    } catch (e: Exception) {
-                    }
-                }
-                callback(success)
-                return
-            }
-            
-            for (char in pinOrPassword) {
-                val digitNode = findNodeByText(char.toString())
-                if (digitNode != null) {
-                    digitNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    digitNode.recycle()
-                    try {
-                        Thread.sleep(150)
-                    } catch (e: Exception) {
-                    }
-                }
-            }
-            root.recycle()
-            callback(true)
-        } catch (e: Exception) {
-            callback(false)
+        } catch (_: Exception) {
         }
     }
 
-    private fun findPasswordNodeRecursive(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        try {
-            val className = node.className?.toString() ?: ""
-            if (node.isPassword || className.contains("EditText", true) || className.contains("TextInput", true)) {
-                return node
-            }
-            for (i in 0 until node.childCount) {
-                try {
-                    val child = node.getChild(i)
-                    if (child != null) {
-                        val found = findPasswordNodeRecursive(child)
-                        if (found != null) {
-                            return found
-                        }
-                        child.recycle()
-                    }
-                } catch (ex: Exception) {
-                }
-            }
-        } catch (e: Exception) {
+    fun wakeAndUnlockDevice() {
+        val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        val wl = pm.newWakeLock(
+            android.os.PowerManager.FULL_WAKE_LOCK or
+                    android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                    android.os.PowerManager.ON_AFTER_RELEASE,
+            "VORTEX::WakeLock"
+        )
+        wl.acquire(3000L)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val km = getSystemService(Context.KEYGUARD_SERVICE) as android.os.KeyguardManager
+            km.requestDismissKeyguard(null, null)
         }
-        return null
     }
 
-    private fun dumpNode(node: AccessibilityNodeInfo, depth: Int, sb: StringBuilder) {
-        try {
-            val indent = "  ".repeat(depth)
-            sb.append("$indent[${node.className}] id:${node.viewIdResourceName} text:${node.text} desc:${node.contentDescription}\n")
-            for (i in 0 until node.childCount) {
-                try {
-                    val child = node.getChild(i)
-                    if (child != null) {
-                        dumpNode(child, depth + 1, sb)
-                        child.recycle()
-                    }
-                } catch (ex: Exception) {
-                }
-            }
-        } catch (e: Exception) {
+    fun showFloatingHudCard(text: String) {
+        val intent = Intent(this, VortexFloatingService::class.java).apply {
+            action = "com.vortex.app.ACTION_SHOW_HUD_RESULT"
+            putExtra("resultText", text)
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
+        }
+    }
+
+    fun setUserWorkflowRecording(enabled: Boolean) {
+        isRecordingMacro = enabled
     }
 }

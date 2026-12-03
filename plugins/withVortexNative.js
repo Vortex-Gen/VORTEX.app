@@ -1,93 +1,116 @@
-const { withAndroidManifest, withAppBuildGradle, withDangerousMod } = require('@expo/config-plugins');
 const fs = require('fs');
 const path = require('path');
+const {
+  withAndroidManifest,
+  withAppBuildGradle,
+  withGradleProperties,
+  withDangerousMod,
+  withMainApplication,
+} = require('@expo/config-plugins');
 
-const PACKAGE_DIR = path.join('android', 'app', 'src', 'main', 'java', 'com', 'vortex', 'app');
-
-const withVortexNative = (config) => {
-  config = withDangerousMod(config, [
-    'android',
-    async (cfg) => {
-      const root = cfg.modRequest.projectRoot;
-      const srcDir = path.join(root, 'android-native');
-      const destDir = path.join(root, PACKAGE_DIR);
-      fs.mkdirSync(destDir, { recursive: true });
-      if (fs.existsSync(srcDir)) {
-        for (const file of fs.readdirSync(srcDir)) {
-          if (file.endsWith('.kt')) {
-            fs.copyFileSync(path.join(srcDir, file), path.join(destDir, file));
-          }
-        }
-      }
-      const xmlDir = path.join(root, 'android', 'app', 'src', 'main', 'res', 'xml');
-      fs.mkdirSync(xmlDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(xmlDir, 'vortex_accessibility_config.xml'),
-        `<?xml version="1.0" encoding="utf-8"?>
-<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeAllMask"
-    android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds|flagRequestTouchExplorationMode"
-    android:canPerformGestures="true"
-    android:canRetrieveWindowContent="true"
-    android:notificationTimeout="50" />`
-      );
-      const mainApp = path.join(destDir, "MainApplication.kt");
-      if (fs.existsSync(mainApp)) {
-        let kt = fs.readFileSync(mainApp, "utf8");
-        if (!kt.includes("VortexBridgePackage")) {
-          kt = kt.replace(/PackageList\(this\)\.packages\.apply\s*\{/, "PackageList(this).packages.apply {\n              add(VortexBridgePackage())");
-          fs.writeFileSync(mainApp, kt);
-        }
-      }
-      return cfg;
-    },
-  ]);
-
-  config = withAppBuildGradle(config, (cfg) => {
-    let contents = cfg.modResults.contents;
-    const deps = [
-      'implementation("androidx.work:work-runtime-ktx:2.9.1")',
-      'implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")',
+const withVortexGradle = (config) => {
+  config = withGradleProperties(config, (cfg) => {
+    const props = [
+      { type: 'property', key: 'org.gradle.jvmargs', value: '-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8' },
+      { type: 'property', key: 'android.useAndroidX', value: 'true' },
+      { type: 'property', key: 'android.enableJetifier', value: 'true' },
+      { type: 'property', key: 'reactNativeArchitectures', value: 'arm64-v8a' },
     ];
-    for (const dep of deps) {
-      if (!contents.includes(dep)) {
-        contents = contents.replace(/dependencies\s*\{/, `dependencies {\n    ${dep}`);
-      }
+    for (const p of props) {
+      cfg.modResults = cfg.modResults.filter((item) => item.key !== p.key);
+      cfg.modResults.push(p);
+    }
+    return cfg;
+  });
+
+  return withAppBuildGradle(config, (cfg) => {
+    let contents = cfg.modResults.contents;
+    if (!contents.includes('abiFilters "arm64-v8a"')) {
+      contents = contents.replace(
+        /defaultConfig\s*\{/,
+        `defaultConfig {\n        ndk {\n            abiFilters "arm64-v8a"\n        }`
+      );
+    }
+    if (!contents.includes('libsherpa-onnx-jni.so')) {
+      contents = contents.replace(
+        /android\s*\{/,
+        `android {\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n            pickFirsts += ['**/libonnxruntime.so', '**/libsherpa-onnx-jni.so', '**/librnllama.so', '**/libc++_shared.so']\n        }\n    }`
+      );
+    }
+    const depsBlock = `
+    implementation fileTree(dir: 'libs', include: ['*.jar', '*.aar'])
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
+    implementation 'androidx.work:work-runtime-ktx:2.9.1'
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'androidx.security:security-crypto:1.1.0-alpha06'
+`;
+    if (!contents.includes('dev.rikka.shizuku:api')) {
+      contents = contents.replace(/dependencies\s*\{/, `dependencies {${depsBlock}`);
     }
     cfg.modResults.contents = contents;
     return cfg;
   });
+};
 
-  config = withAndroidManifest(config, (cfg) => {
+const withVortexManifest = (config) => {
+  return withAndroidManifest(config, (cfg) => {
     const manifest = cfg.modResults.manifest;
-    const app = manifest.application[0];
-    const perms = [
+    if (!manifest['uses-permission']) {
+      manifest['uses-permission'] = [];
+    }
+    const permissions = [
+      'android.permission.INTERNET',
+      'android.permission.ACCESS_NETWORK_STATE',
       'android.permission.SYSTEM_ALERT_WINDOW',
       'android.permission.RECORD_AUDIO',
       'android.permission.FOREGROUND_SERVICE',
       'android.permission.FOREGROUND_SERVICE_MICROPHONE',
+      'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
       'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
       'android.permission.WAKE_LOCK',
-      'android.permission.SCHEDULE_EXACT_ALARM',
-      'android.permission.USE_EXACT_ALARM',
       'android.permission.RECEIVE_BOOT_COMPLETED',
+      'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+      'android.permission.MANAGE_EXTERNAL_STORAGE',
       'android.permission.READ_EXTERNAL_STORAGE',
       'android.permission.WRITE_EXTERNAL_STORAGE',
-      'android.permission.MANAGE_EXTERNAL_STORAGE',
-      'android.permission.CAMERA',
-      'android.permission.FLASHLIGHT',
-      'android.permission.KILL_BACKGROUND_PROCESSES',
+      'android.permission.READ_MEDIA_IMAGES',
+      'android.permission.QUERY_ALL_PACKAGES',
+      'android.permission.CALL_PHONE',
+      'android.permission.SEND_SMS',
+      'android.permission.RECEIVE_SMS',
+      'android.permission.READ_SMS',
+      'android.permission.BIND_NOTIFICATION_LISTENER_SERVICE',
+      'moe.shizuku.manager.permission.API_V23',
     ];
-    manifest['uses-permission'] = manifest['uses-permission'] || [];
-    for (const p of perms) {
-      if (!manifest['uses-permission'].some((item) => item.$['android:name'] === p)) {
-        manifest['uses-permission'].push({ $: { 'android:name': p } });
+    for (const perm of permissions) {
+      if (!manifest['uses-permission'].some((p) => p.$['android:name'] === perm)) {
+        manifest['uses-permission'].push({ $: { 'android:name': perm } });
       }
     }
-    app.service = app.service || [];
-    if (!app.service.some((s) => s.$['android:name'] === '.VortexAccessibilityService')) {
-      app.service.push({
+
+    const app = manifest.application[0];
+    app.$['android:requestLegacyExternalStorage'] = 'true';
+    app.$['android:largeHeap'] = 'true';
+    app.$['android:usesCleartextTraffic'] = 'true';
+
+    if (!app.service) app.service = [];
+    if (!app.receiver) app.receiver = [];
+    if (!app.provider) app.provider = [];
+    if (!app.property) app.property = [];
+
+    if (!app.property.some((p) => p.$['android:name'] === 'android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE')) {
+      app.property.push({
+        $: {
+          'android:name': 'android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE',
+          'android:value': 'Vortex Ambient Assistant AI Engine',
+        },
+      });
+    }
+
+    const services = [
+      {
         $: {
           'android:name': '.VortexAccessibilityService',
           'android:permission': 'android.permission.BIND_ACCESSIBILITY_SERVICE',
@@ -95,39 +118,198 @@ const withVortexNative = (config) => {
         },
         'intent-filter': [{ action: [{ $: { 'android:name': 'android.accessibilityservice.AccessibilityService' } }] }],
         'meta-data': [{ $: { 'android:name': 'android.accessibilityservice', 'android:resource': '@xml/vortex_accessibility_config' } }],
-      });
-    }
-    if (!app.service.some((s) => s.$['android:name'] === '.VortexFloatingService')) {
-      app.service.push({
+      },
+      {
         $: {
           'android:name': '.VortexFloatingService',
+          'android:enabled': 'true',
           'android:exported': 'false',
-          'android:foregroundServiceType': 'specialUse|microphone',
+          'android:foregroundServiceType': 'microphone|dataSync|specialUse',
         },
-      });
-    }
-    if (!app.service.some((s) => s.$['android:name'] === '.VortexHeadlessTaskService')) {
-      app.service.push({
+      },
+      {
         $: {
-          'android:name': '.VortexHeadlessTaskService',
-          'android:exported': 'false',
-        },
-      });
-    }
-    app.receiver = app.receiver || [];
-    if (!app.receiver.some((r) => r.$['android:name'] === '.VortexAlarmMacroReceiver')) {
-      app.receiver.push({
-        $: {
-          'android:name': '.VortexAlarmMacroReceiver',
+          'android:name': '.VortexVoiceSessionService',
           'android:enabled': 'true',
           'android:exported': 'true',
+          'android:foregroundServiceType': 'microphone',
         },
-      });
+      },
+      {
+        $: {
+          'android:name': '.VortexHeadlessTaskService',
+          'android:enabled': 'true',
+          'android:exported': 'false',
+        },
+      },
+      {
+        $: {
+          'android:name': '.VortexNotificationListener',
+          'android:label': 'Vortex Notification Engine',
+          'android:permission': 'android.permission.BIND_NOTIFICATION_LISTENER_SERVICE',
+          'android:exported': 'true',
+        },
+        'intent-filter': [{ action: [{ $: { 'android:name': 'android.service.notification.NotificationListenerService' } }] }],
+      },
+      {
+        $: {
+          'android:name': '.VortexTileService',
+          'android:label': 'Vortex Quick Panel',
+          'android:icon': '@drawable/ic_vortex_tile',
+          'android:permission': 'android.permission.BIND_QUICK_SETTINGS_TILE',
+          'android:exported': 'true',
+        },
+        'intent-filter': [{ action: [{ $: { 'android:name': 'android.service.quicksettings.action.QS_TILE' } }] }],
+      },
+      {
+        $: {
+          'android:name': '.VortexVoiceInteractionService',
+          'android:label': 'Vortex Assistant',
+          'android:permission': 'android.permission.BIND_VOICE_INTERACTION',
+          'android:exported': 'true',
+        },
+        'intent-filter': [{ action: [{ $: { 'android:name': 'android.service.voice.VoiceInteractionService' } }] }],
+        'meta-data': [{ $: { 'android:name': 'android.voice_interaction', 'android:resource': '@xml/vortex_voice_interaction_config' } }],
+      },
+    ];
+
+    for (const svc of services) {
+      const idx = app.service.findIndex((s) => s.$['android:name'] === svc.$['android:name']);
+      if (idx !== -1) {
+        app.service[idx] = svc;
+      } else {
+        app.service.push(svc);
+      }
     }
+
+    const receivers = [
+      {
+        $: { 'android:name': '.VortexBootReceiver', 'android:enabled': 'true', 'android:exported': 'true' },
+        'intent-filter': [
+          {
+            action: [
+              { $: { 'android:name': 'android.intent.action.BOOT_COMPLETED' } },
+              { $: { 'android:name': 'android.intent.action.QUICKBOOT_POWERON' } },
+              { $: { 'android:name': 'com.htc.intent.action.QUICKBOOT_POWERON' } },
+            ],
+          },
+        ],
+      },
+      {
+        $: { 'android:name': '.VortexAlarmMacroReceiver', 'android:enabled': 'true', 'android:exported': 'false' },
+      },
+    ];
+
+    for (const rcv of receivers) {
+      if (!app.receiver.some((r) => r.$['android:name'] === rcv.$['android:name'])) {
+        app.receiver.push(rcv);
+      }
+    }
+
+    const shizukuProvider = {
+      $: {
+        'android:name': 'rikka.shizuku.ShizukuProvider',
+        'android:authorities': '${applicationId}.shizuku',
+        'android:multiprocess': 'false',
+        'android:enabled': 'true',
+        'android:exported': 'true',
+        'android:permission': 'android.permission.INTERACT_ACROSS_USERS_FULL',
+      },
+    };
+    if (!app.provider.some((p) => p.$['android:name'] === 'rikka.shizuku.ShizukuProvider')) {
+      app.provider.push(shizukuProvider);
+    }
+
     return cfg;
   });
-
-  return config;
 };
 
-module.exports = withVortexNative;
+const withVortexNativeSync = (config) => {
+  return withDangerousMod(config, [
+    'android',
+    async (cfg) => {
+      const root = cfg.modRequest.projectRoot;
+      const srcDir = path.join(root, 'android-native');
+      const destDir = path.join(root, 'android', 'app', 'src', 'main', 'java', 'com', 'vortex', 'app');
+      const xmlDir = path.join(root, 'android', 'app', 'src', 'main', 'res', 'xml');
+
+      fs.mkdirSync(destDir, { recursive: true });
+      fs.mkdirSync(xmlDir, { recursive: true });
+
+      if (fs.existsSync(srcDir)) {
+        for (const file of fs.readdirSync(srcDir)) {
+          if (file.endsWith('.kt') || file.endsWith('.java')) {
+            fs.copyFileSync(path.join(srcDir, file), path.join(destDir, file));
+          }
+        }
+      }
+
+      const xmlContent = `<?xml version="1.0" encoding="utf-8"?>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeAllMask"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds|flagRequestTouchExplorationMode"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:notificationTimeout="50" />
+`;
+      fs.writeFileSync(path.join(xmlDir, 'vortex_accessibility_config.xml'), xmlContent, 'utf8');
+
+      const voiceXml = `<?xml version="1.0" encoding="utf-8"?>
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService=".VortexVoiceSessionService"
+    android:recognitionService=".VortexVoiceInteractionService"
+    android:supportsAssist="true"
+    android:supportsLaunchFromKeyguard="true"
+    android:supportsLocalInteraction="true" />
+`;
+      fs.writeFileSync(path.join(xmlDir, 'vortex_voice_interaction_config.xml'), voiceXml, 'utf8');
+
+      return cfg;
+    },
+  ]);
+};
+
+const withReactNativeVoicePatch = (config) => {
+  return withDangerousMod(config, [
+    'android',
+    async (cfg) => {
+      const root = cfg.modRequest.projectRoot;
+      const gradlePath = path.join(root, 'node_modules', '@react-native-voice', 'voice', 'android', 'build.gradle');
+      if (fs.existsSync(gradlePath)) {
+        let content = fs.readFileSync(gradlePath, 'utf8');
+        if (!content.includes('namespace "com.wenkesj.voice"')) {
+          content = content.replace(/android\s*\{/, 'android {\n    namespace "com.wenkesj.voice"');
+        }
+        if (!content.includes('mavenCentral()')) {
+          content = content.replace(/repositories\s*\{/, 'repositories {\n        mavenCentral()');
+        }
+        fs.writeFileSync(gradlePath, content, 'utf8');
+      }
+      return cfg;
+    },
+  ]);
+};
+
+const withVortexMainApp = (config) => {
+  return withMainApplication(config, (cfg) => {
+    let src = cfg.modResults.contents;
+    if (!src.includes("VortexBridgePackage")) {
+      src = src.replace(
+        /PackageList(this).packages.applys*{/,
+        "PackageList(this).packages.apply {\n              add(VortexBridgePackage())"
+      );
+    }
+    cfg.modResults.contents = src;
+    return cfg;
+  });
+};
+
+module.exports = (config) => {
+  config = withVortexMainApp(config);
+  config = withVortexGradle(config);
+  config = withVortexManifest(config);
+  config = withVortexNativeSync(config);
+  config = withReactNativeVoicePatch(config);
+  return config;
+};

@@ -1,109 +1,302 @@
+import {
+  BookOpen,
+  Code2,
+  Cpu,
+  Image as ImageIcon,
+  Menu,
+  MessageSquare,
+  Pin,
+  Plus,
+  Search,
+  Shield,
+  X,
+} from 'lucide-react-native';
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Modal, SafeAreaView } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import {
+  Modal,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { ContextProfileMode } from '../engines/vortexAutomationWatchers';
+import { ChatThread } from '../db/vortexSqliteRag';
 
-export type VortexScreenId = 'chat' | 'aiStudio' | 'learningStudio' | 'devStudio' | 'vault';
+export type WorkspaceId = 'CHAT' | 'AI_STUDIO' | 'LEARNING_STUDIO' | 'DEV_STUDIO' | 'VAULT';
 
 interface Props {
-  activeScreen: VortexScreenId;
-  onSelectScreen: (id: VortexScreenId) => void;
-  providerLabel: string;
-  ramLabel: string;
-  fontFamily?: string;
+  activeWorkspace: WorkspaceId;
+  onSelectWorkspace: (ws: WorkspaceId) => void;
+  threads: ChatThread[];
+  activeThreadId: string;
+  onSelectThread: (id: string) => void;
+  onCreateNewThread: () => void;
+  freeRamMb: number;
+  profileMode: ContextProfileMode;
+  onCycleProfileMode: () => void;
   children: React.ReactNode;
 }
 
-const NAV_ITEMS: { id: VortexScreenId; label: string; icon: any }[] = [
-  { id: 'chat', label: 'VORTEX Chat', icon: 'sparkles-outline' },
-  { id: 'aiStudio', label: 'AI & Ghost Studio', icon: 'aperture-outline' },
-  { id: 'learningStudio', label: 'Learning Studio', icon: 'school-outline' },
-  { id: 'devStudio', label: 'Dev Team Studio', icon: 'code-slash-outline' },
-  { id: 'vault', label: 'Brain Vault & Keys', icon: 'shield-checkmark-outline' },
+const WORKSPACES: Array<{ id: WorkspaceId; label: string; subtitle: string; icon: any }> = [
+  { id: 'CHAT', label: 'Chat & Co-Pilot', subtitle: 'Streaming AI + RAG + Live', icon: MessageSquare },
+  { id: 'AI_STUDIO', label: 'AI Image Studio', subtitle: 'Skia GPU + MODNet + Gen', icon: ImageIcon },
+  { id: 'LEARNING_STUDIO', label: 'Learning Studio', subtitle: 'Doubt Lens + Viva + SM-2', icon: BookOpen },
+  { id: 'DEV_STUDIO', label: 'Dev Studio', subtitle: '6-Agent Autonomous Builder', icon: Code2 },
+  { id: 'VAULT', label: 'Vault & OS Control', subtitle: 'Keys + Shizuku + MIUI', icon: Shield },
 ];
 
 export const VortexNavigationShell: React.FC<Props> = ({
-  activeScreen,
-  onSelectScreen,
-  providerLabel,
-  ramLabel,
-  fontFamily,
+  activeWorkspace,
+  onSelectWorkspace,
+  threads,
+  activeThreadId,
+  onSelectThread,
+  onCreateNewThread,
+  freeRamMb,
+  profileMode,
+  onCycleProfileMode,
   children,
 }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const filteredThreads = threads.filter((t) =>
+    t.title.toLowerCase().includes(searchQuery.trim().toLowerCase())
+  );
+
+  const currentWsObj = WORKSPACES.find((w) => w.id === activeWorkspace) || WORKSPACES[0];
 
   return (
-    <SafeAreaView style={styles.root}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => setDrawerOpen(true)} style={styles.iconBtn}>
-          <Ionicons name="menu-outline" size={24} color="#E2E8F0" />
-        </TouchableOpacity>
-        <View style={styles.titleWrap}>
-          <Text style={[styles.title, fontFamily ? { fontFamily } : null]}>VORTEX ß</Text>
-          <Text style={styles.sub}>{providerLabel} • {ramLabel}</Text>
+    <SafeAreaView style={styles.safeArea}>
+      <View style={styles.topBar}>
+        <Pressable onPress={() => setDrawerOpen(true)} style={styles.menuBtn}>
+          <Menu size={22} color="#F8FAFC" />
+        </Pressable>
+
+        <View style={styles.titleCluster}>
+          <Text style={styles.brandTitle}>VORTEX</Text>
+          <Text style={styles.wsTag}>{currentWsObj.label}</Text>
         </View>
-        <TouchableOpacity onPress={() => onSelectScreen('vault')} style={styles.iconBtn}>
-          <Ionicons name="key-outline" size={20} color="#38BDF8" />
-        </TouchableOpacity>
+
+        <View style={styles.telemetryCluster}>
+          <Pressable onPress={onCycleProfileMode} style={styles.modePill}>
+            <Text style={styles.modePillText}>{profileMode.replace('_4GB', '')}</Text>
+          </Pressable>
+          <View style={styles.ramPill}>
+            <Cpu size={12} color={freeRamMb < 750 ? '#F87171' : '#38BDF8'} />
+            <Text style={[styles.ramText, freeRamMb < 750 && { color: '#F87171' }]}>
+              {Math.round(freeRamMb)}M
+            </Text>
+          </View>
+        </View>
       </View>
 
-      <View style={styles.body}>{children}</View>
+      <View style={styles.contentArea}>{children}</View>
 
       <Modal visible={drawerOpen} transparent animationType="fade" onRequestClose={() => setDrawerOpen(false)}>
-        <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={() => setDrawerOpen(false)}>
-          <View style={styles.drawer}>
-            <Text style={styles.drawerBrand}>VORTEX WORKSPACES</Text>
-            {NAV_ITEMS.map((item) => {
-              const active = activeScreen === item.id;
-              return (
-                <TouchableOpacity
-                  key={item.id}
-                  style={[styles.navRow, active && styles.navRowActive]}
-                  onPress={() => {
-                    onSelectScreen(item.id);
-                    setDrawerOpen(false);
-                  }}
-                >
-                  <Ionicons name={item.icon} size={20} color={active ? '#38BDF8' : '#94A3B8'} />
-                  <Text style={[styles.navText, active && styles.navTextActive]}>{item.label}</Text>
-                </TouchableOpacity>
-              );
-            })}
+        <View style={styles.drawerOverlay}>
+          <View style={styles.drawerPanel}>
+            <View style={styles.drawerHeader}>
+              <Text style={styles.drawerBrand}>VORTEX OS v5.0</Text>
+              <Pressable onPress={() => setDrawerOpen(false)} style={styles.closeIcon}>
+                <X size={20} color="#94A3B8" />
+              </Pressable>
+            </View>
+
+            <Pressable
+              onPress={() => {
+                onCreateNewThread();
+                onSelectWorkspace('CHAT');
+                setDrawerOpen(false);
+              }}
+              style={styles.newChatBtn}
+            >
+              <Plus size={18} color="#000000" />
+              <Text style={styles.newChatText}>New Conversation</Text>
+            </Pressable>
+
+            <View style={styles.searchBox}>
+              <Search size={15} color="#64748B" />
+              <TextInput
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder="Search threads..."
+                placeholderTextColor="#64748B"
+                style={styles.searchInput}
+              />
+            </View>
+
+            <Text style={styles.sectionLabel}>WORKSPACES</Text>
+            <View style={styles.wsList}>
+              {WORKSPACES.map((ws) => {
+                const IconComp = ws.icon;
+                const active = ws.id === activeWorkspace;
+                return (
+                  <Pressable
+                    key={ws.id}
+                    onPress={() => {
+                      onSelectWorkspace(ws.id);
+                      setDrawerOpen(false);
+                    }}
+                    style={[styles.wsItem, active && styles.wsItemActive]}
+                  >
+                    <IconComp size={18} color={active ? '#38BDF8' : '#94A3B8'} />
+                    <View style={styles.wsTextWrap}>
+                      <Text style={[styles.wsItemTitle, active && { color: '#F8FAFC' }]}>{ws.label}</Text>
+                      <Text style={styles.wsItemSub}>{ws.subtitle}</Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Text style={styles.sectionLabel}>RECENT THREADS</Text>
+            <ScrollView style={styles.threadScroll} showsVerticalScrollIndicator={false}>
+              {filteredThreads.map((th) => {
+                const isSelected = th.id === activeThreadId && activeWorkspace === 'CHAT';
+                return (
+                  <Pressable
+                    key={th.id}
+                    onPress={() => {
+                      onSelectThread(th.id);
+                      onSelectWorkspace('CHAT');
+                      setDrawerOpen(false);
+                    }}
+                    style={[styles.threadRow, isSelected && styles.threadRowActive]}
+                  >
+                    {th.pinned ? <Pin size={12} color="#38BDF8" /> : null}
+                    <Text numberOfLines={1} style={styles.threadTitle}>
+                      {th.title}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
           </View>
-        </TouchableOpacity>
+          <Pressable style={styles.backdropTouch} onPress={() => setDrawerOpen(false)} />
+        </View>
       </Modal>
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#050507' },
-  header: {
+  safeArea: { flex: 1, backgroundColor: '#000000' },
+  topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 14,
     paddingVertical: 10,
-    backgroundColor: 'rgba(15, 18, 28, 0.88)',
+    backgroundColor: '#000000',
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(56, 189, 248, 0.16)',
+    borderBottomColor: '#111827',
   },
-  iconBtn: { padding: 8, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.05)' },
-  titleWrap: { alignItems: 'center' },
-  title: { color: '#F8FAFC', fontSize: 16, fontWeight: '700', letterSpacing: 1 },
-  sub: { color: '#38BDF8', fontSize: 11, marginTop: 2 },
-  body: { flex: 1 },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.72)', flexDirection: 'row' },
-  drawer: {
-    width: 265,
+  menuBtn: { padding: 6 },
+  titleCluster: { flex: 1, marginLeft: 8 },
+  brandTitle: { color: '#F8FAFC', fontSize: 15, fontWeight: '800', letterSpacing: 1.5 },
+  wsTag: { color: '#64748B', fontSize: 11 },
+  telemetryCluster: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  modePill: {
+    backgroundColor: '#0F172A',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#1E293B',
+  },
+  modePillText: { color: '#A78BFA', fontSize: 10, fontWeight: '700' },
+  ramPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     backgroundColor: '#0A0D14',
-    paddingTop: 48,
-    paddingHorizontal: 16,
-    borderRightWidth: 1,
-    borderRightColor: 'rgba(56, 189, 248, 0.2)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#1E293B',
   },
-  drawerBrand: { color: '#64748B', fontSize: 11, fontWeight: '700', letterSpacing: 1.5, marginBottom: 18 },
-  navRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 13, paddingHorizontal: 12, borderRadius: 12, marginBottom: 6 },
-  navRowActive: { backgroundColor: 'rgba(56, 189, 248, 0.14)' },
-  navText: { color: '#CBD5E1', fontSize: 14, marginLeft: 12, fontWeight: '500' },
-  navTextActive: { color: '#38BDF8', fontWeight: '700' },
+  ramText: { color: '#38BDF8', fontSize: 10, fontWeight: '700' },
+  contentArea: { flex: 1, backgroundColor: '#000000' },
+  drawerOverlay: { flex: 1, flexDirection: 'row', backgroundColor: 'rgba(0,0,0,0.78)' },
+  drawerPanel: {
+    width: '82%',
+    maxWidth: 330,
+    backgroundColor: '#000000',
+    borderRightWidth: 1,
+    borderRightColor: '#1E293B',
+    padding: 16,
+  },
+  backdropTouch: { flex: 1 },
+  drawerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  drawerBrand: { color: '#38BDF8', fontSize: 14, fontWeight: '800', letterSpacing: 1.4 },
+  closeIcon: { padding: 4 },
+  newChatBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#38BDF8',
+    paddingVertical: 11,
+    borderRadius: 14,
+    marginBottom: 12,
+  },
+  newChatText: { color: '#000000', fontSize: 13, fontWeight: '800' },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#0A0D14',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    borderWidth: 1,
+    borderColor: '#1E293B',
+    marginBottom: 14,
+  },
+  searchInput: { flex: 1, color: '#F8FAFC', fontSize: 13, paddingVertical: 8 },
+  sectionLabel: {
+    color: '#475569',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+    marginBottom: 8,
+  },
+  wsList: { gap: 6, marginBottom: 16 },
+  wsItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 10,
+    borderRadius: 12,
+    backgroundColor: '#05070B',
+  },
+  wsItemActive: {
+    backgroundColor: '#0F172A',
+    borderWidth: 1,
+    borderColor: '#38BDF8',
+  },
+  wsTextWrap: { flex: 1 },
+  wsItemTitle: { color: '#CBD5E1', fontSize: 13, fontWeight: '700' },
+  wsItemSub: { color: '#64748B', fontSize: 11 },
+  threadScroll: { flex: 1 },
+  threadRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    marginBottom: 4,
+  },
+  threadRowActive: { backgroundColor: '#0F172A' },
+  threadTitle: { color: '#CBD5E1', fontSize: 13, flex: 1 },
 });

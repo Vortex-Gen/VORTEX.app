@@ -113,7 +113,7 @@ class VortexNotificationListener : NotificationListenerService() {
         
         try {
             val notificationKey = sbn.key ?: return
-            val removeReason = sbn.initialStickyBit
+            val removeReason = sbn.id
             
             executor.submit {
                 try {
