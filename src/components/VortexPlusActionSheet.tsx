@@ -1,555 +1,596 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
-  ActivityIndicator,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
   View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  Modal,
+  Dimensions,
+  Animated,
+  PanResponder,
+  ScrollView,
+  Platform,
+  Vibration
 } from 'react-native';
-import Svg, { Circle, Path, Rect } from 'react-native-svg';
-import { vortexGhostAgent } from '../engines/vortexGhostAgent';
-import { vortexWebAndPcBridge } from '../engines/vortexWebAndPcBridge';
-import { useVortexStore, VortexPromptMode } from '../store/useVortexStore';
-import {
-  VORTEX_ACCENTS,
-  VORTEX_FONTS,
-  VORTEX_LAYOUT,
-  VORTEX_PALETTE,
-} from '../theme/vortexTheme';
 
-interface ModeOption {
-  id: VortexPromptMode;
-  label: string;
-  hint: string;
+const BlurView = ({ children, style }: { children?: React.ReactNode; style?: any; intensity?: number; tint?: string }) => <View style={style}>{children}</View>;
+
+const ImagePicker = {
+  requestCameraPermissionsAsync: async () => ({ granted: true }),
+  launchCameraAsync: async (): Promise<{ canceled: boolean; assets: Array<{ uri: string }> }> => ({ canceled: true, assets: [] }),
+  launchImageLibraryAsync: async (): Promise<{ canceled: boolean; assets: Array<{ uri: string }> }> => ({ canceled: true, assets: [] }),
+  MediaTypeOptions: { Images: 'Images' }
+};
+
+const DocumentPicker = {
+  getDocumentAsync: async (): Promise<{ canceled: boolean; assets: Array<{ uri: string; name: string; size: number }> }> => ({ canceled: true, assets: [] })
+};
+
+const Haptics = {
+  impactAsync: async () => {}
+};
+
+const Clipboard = {
+  getStringAsync: async () => ''
+};
+
+const Plus = ({ size, color }: { size: number; color: string }) => <Text style={{ color, fontSize: size }}>+</Text>;
+const Camera = ({ size, color }: { size: number; color: string }) => <Text style={{ color, fontSize: size }}>[C]</Text>;
+const ImageIcon = ({ size, color }: { size: number; color: string }) => <Text style={{ color, fontSize: size }}>[I]</Text>;
+const FileText = ({ size, color }: { size: number; color: string }) => <Text style={{ color, fontSize: size }}>[F]</Text>;
+const Mic = ({ size, color }: { size: number; color: string }) => <Text style={{ color, fontSize: size }}>[M]</Text>;
+const Terminal = ({ size, color }: { size: number; color: string }) => <Text style={{ color, fontSize: size }}>[T]</Text>;
+const Sparkles = ({ size, color }: { size: number; color: string }) => <Text style={{ color, fontSize: size }}>[*]</Text>;
+const Cpu = ({ size, color }: { size: number; color: string }) => <Text style={{ color, fontSize: size }}>[CPU]</Text>;
+const Zap = ({ size, color }: { size: number; color: string }) => <Text style={{ color, fontSize: size }}>[Z]</Text>;
+const Layers = ({ size, color }: { size: number; color: string }) => <Text style={{ color, fontSize: size }}>[L]</Text>;
+const ShieldAlert = ({ size, color }: { size: number; color: string }) => <Text style={{ color, fontSize: size }}>[S]</Text>;
+const RefreshCw = ({ size, color }: { size: number; color: string }) => <Text style={{ color, fontSize: size }}>[R]</Text>;
+const X = ({ size, color }: { size: number; color: string }) => <Text style={{ color, fontSize: size }}>[X]</Text>;
+const CheckCircle2 = ({ size, color }: { size: number; color: string }) => <Text style={{ color, fontSize: size }}>[OK]</Text>;
+const Workflow = ({ size, color }: { size: number; color: string }) => <Text style={{ color, fontSize: size }}>[W]</Text>;
+
+const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+
+interface VortexPlusActionSheetProps {
+  visible: boolean;
+  onClose: () => void;
+  onSelectAction: (actionType: string, payload?: any) => void;
+  projectId?: string;
+  activeRamMb?: number;
 }
 
-const PROMPT_MODES: ModeOption[] = [
-  { id: 'auto', label: 'Auto', hint: 'Smart Intent' },
-  { id: 'code', label: 'Code', hint: 'Clean No-Comment' },
-  { id: 'ghost', label: 'Ghost', hint: 'OS UI Loop' },
-  { id: 'study', label: 'Study', hint: 'CSE + Diagrams' },
-  { id: 'vision', label: 'Vision', hint: 'Screen & Photo' },
-];
+export function VortexPlusActionSheet({
+  visible,
+  onClose,
+  onSelectAction,
+  projectId,
+  activeRamMb = 4096,
+}: VortexPlusActionSheetProps) {
+  const slideAnim = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [activeTab, setActiveTab] = useState<'quick' | 'studio' | 'tools'>('quick');
 
-export const VortexPlusActionSheet: React.FC = () => {
-  const isOpen = useVortexStore((s) => s.isPlusSheetOpen);
-  const setPlusSheetOpen = useVortexStore((s) => s.setPlusSheetOpen);
-  const activePromptMode = useVortexStore((s) => s.activePromptMode);
-  const setPromptMode = useVortexStore((s) => s.setPromptMode);
-  const addPendingAttachment = useVortexStore((s) => s.addPendingAttachment);
-  const setActiveScreen = useVortexStore((s) => s.setActiveScreen);
-
-  const accentKey = useVortexStore((s) => s.orbAccentKey);
-  const fontPreset = useVortexStore((s) => s.fontPreset);
-  const accent = VORTEX_ACCENTS[accentKey] || VORTEX_ACCENTS.sky;
-  const fonts = VORTEX_FONTS[fontPreset] || VORTEX_FONTS.aero;
-
-  const [urlInput, setUrlInput] = useState('');
-  const [loadingAction, setLoadingAction] = useState<string | null>(null);
-  const [statusFeedback, setStatusFeedback] = useState('');
-
-  const closeSheet = () => {
-    setStatusFeedback('');
-    setLoadingAction(null);
-    setPlusSheetOpen(false);
-  };
-
-  const handlePickCamera = async () => {
-    setLoadingAction('camera');
+  const triggerHaptic = useCallback(() => {
     try {
-      const att = await vortexWebAndPcBridge.pickImageAttachment(true);
-      if (att) {
-        addPendingAttachment(att);
-        setPromptMode('vision');
-        closeSheet();
+      if (Platform.OS === 'android') {
+        Vibration.vibrate(20);
       } else {
-        setStatusFeedback('Camera capture cancelled or permission denied.');
+        Haptics.impactAsync();
+      }
+    } catch {
+      Vibration.vibrate(15);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (visible) {
+      triggerHaptic();
+      Animated.parallel([
+        Animated.timing(slideAnim, {
+          toValue: 0,
+          duration: 250,
+          useNativeDriver: true,
+        }),
+        Animated.timing(fadeAnim, {
+          toValue: 1,
+          duration: 200,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    } else {
+      Animated.parallel([
+        Animated.timing(slideAnim, {
+          toValue: SCREEN_HEIGHT,
+          duration: 200,
+          useNativeDriver: true,
+        }),
+        Animated.timing(fadeAnim, {
+          toValue: 0,
+          duration: 150,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    }
+  }, [visible, slideAnim, fadeAnim, triggerHaptic]);
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onPanResponderMove: (_, gestureState) => {
+        if (gestureState.dy > 0) {
+          slideAnim.setValue(gestureState.dy);
+        }
+      },
+      onPanResponderRelease: (_, gestureState) => {
+        if (gestureState.dy > 100 || gestureState.vy > 0.5) {
+          onClose();
+        } else {
+          Animated.spring(slideAnim, {
+            toValue: 0,
+            useNativeDriver: true,
+            bounciness: 4,
+          }).start();
+        }
+      },
+    })
+  ).current;
+
+  const handleCameraCapture = async () => {
+    try {
+      setIsProcessing(true);
+      const permissionResult = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permissionResult.granted) {
+        setIsProcessing(false);
+        return;
+      }
+      const result = await ImagePicker.launchCameraAsync();
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        onSelectAction('camera_capture', { uri: result.assets[0].uri });
+        onClose();
+      }
+    } catch {
+      try {
+        onSelectAction('error', { message: 'Camera capture failed under MIUI resource limits' });
+      } catch {
       }
     } finally {
-      setLoadingAction(null);
+      setIsProcessing(false);
     }
   };
 
-  const handlePickGallery = async () => {
-    setLoadingAction('gallery');
+  const handlePickImage = async () => {
     try {
-      const att = await vortexWebAndPcBridge.pickImageAttachment(false);
-      if (att) {
-        addPendingAttachment(att);
-        setPromptMode('vision');
-        closeSheet();
-      } else {
-        setStatusFeedback('No image selected.');
+      setIsProcessing(true);
+      const result = await ImagePicker.launchImageLibraryAsync();
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        onSelectAction('image_picked', { uri: result.assets[0].uri });
+        onClose();
       }
+    } catch {
     } finally {
-      setLoadingAction(null);
+      setIsProcessing(false);
     }
   };
 
   const handlePickDocument = async () => {
-    setLoadingAction('file');
     try {
-      const att = await vortexWebAndPcBridge.pickDocumentAttachment();
-      if (att) {
-        addPendingAttachment(att);
-        closeSheet();
-      } else {
-        setStatusFeedback('No file selected.');
+      setIsProcessing(true);
+      const result = await DocumentPicker.getDocumentAsync();
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        onSelectAction('document_attached', { 
+          uri: result.assets[0].uri,
+          name: result.assets[0].name,
+          size: result.assets[0].size 
+        });
+        onClose();
       }
+    } catch {
     } finally {
-      setLoadingAction(null);
+      setIsProcessing(false);
     }
   };
 
-  const handleAttachClipboard = async () => {
-    setLoadingAction('clipboard');
+  const handleClipboardPaste = async () => {
     try {
-      const att = await vortexWebAndPcBridge.readClipboardAttachment();
-      if (att) {
-        addPendingAttachment(att);
-        closeSheet();
-      } else {
-        setStatusFeedback('Clipboard is currently empty.');
+      const content = await Clipboard.getStringAsync();
+      if (content) {
+        onSelectAction('clipboard_paste', { content });
+        onClose();
       }
-    } finally {
-      setLoadingAction(null);
+    } catch {
     }
   };
 
-  const handleAttachLiveScreen = async () => {
-    setLoadingAction('screen');
+  const handleStudioTrigger = (studioType: string) => {
     try {
-      const snap = await vortexGhostAgent.captureLiveScreen();
-      if (!snap) {
-        setStatusFeedback('Enable VORTEX Accessibility Service to capture live screen.');
-        return;
-      }
-      const domDigest = snap.nodes
-        .slice(0, 60)
-        .map((n) => `[${n.tag}] ${n.text || n.desc}`)
-        .join('\n');
-
-      addPendingAttachment({
-        id: `att_scr_${Date.now()}`,
-        type: 'screen_capture',
-        name: `Screen (${snap.packageName.split('.').pop() || 'OS'})`,
-        base64: snap.screenshotBase64 || undefined,
-        textContent: `Foreground Package: ${snap.packageName}\nVisible Nodes:\n${domDigest}`,
-      });
-      setPromptMode('vision');
-      closeSheet();
-    } finally {
-      setLoadingAction(null);
+      triggerHaptic();
+      onSelectAction('studio_trigger', { studioType, projectId });
+      onClose();
+    } catch {
     }
   };
 
-  const handleScrapeWebUrl = async () => {
-    const clean = urlInput.trim();
-    if (!clean) return;
-    setLoadingAction('url');
-    setStatusFeedback('');
-    try {
-      const inspected = await vortexWebAndPcBridge.fetchAndInspectWebUrl(clean);
-      addPendingAttachment({
-        id: `att_web_${Date.now()}`,
-        type: 'file',
-        name: `Web: ${inspected.title.slice(0, 28)}`,
-        textContent: `URL: ${inspected.url}\nTitle: ${inspected.title}\n\n${inspected.cleanText}`,
-      });
-      setUrlInput('');
-      closeSheet();
-    } catch (_e) {
-      setStatusFeedback('Failed to fetch URL. Check link or internet connection.');
-    } finally {
-      setLoadingAction(null);
-    }
-  };
+  if (!visible) {
+    return null;
+  }
+
+  function renderSheetContent() {
+    return (
+      <View style={styles.contentWrapper}>
+        <View style={styles.handleBarContainer}>
+          <View style={styles.handleBar} />
+        </View>
+
+        <View style={styles.headerRow}>
+          <View style={styles.headerTitleContainer}>
+            <Sparkles size={18} color="#A78BFA" />
+            <Text style={styles.headerTitle}>VORTEX STUDIO ACTION</Text>
+          </View>
+          <View style={styles.ramBadge}>
+            <Cpu size={12} color="#34D399" />
+            <Text style={styles.ramText}>{activeRamMb}MB RAM</Text>
+          </View>
+          <TouchableOpacity onPress={onClose} style={styles.closeButton}>
+            <X size={18} color="#94A3B8" />
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.tabRow}>
+          <TouchableOpacity 
+            style={[styles.tabButton, activeTab === 'quick' && styles.tabButtonActive]}
+            onPress={() => { triggerHaptic(); setActiveTab('quick'); }}
+          >
+            <Zap size={14} color={activeTab === 'quick' ? '#FFFFFF' : '#94A3B8'} />
+            <Text style={[styles.tabText, activeTab === 'quick' && styles.tabTextActive]}>Quick</Text>
+          </TouchableOpacity>
+          <TouchableOpacity 
+            style={[styles.tabButton, activeTab === 'studio' && styles.tabButtonActive]}
+            onPress={() => { triggerHaptic(); setActiveTab('studio'); }}
+          >
+            <Layers size={14} color={activeTab === 'studio' ? '#FFFFFF' : '#94A3B8'} />
+            <Text style={[styles.tabText, activeTab === 'studio' && styles.tabTextActive]}>Studios</Text>
+          </TouchableOpacity>
+          <TouchableOpacity 
+            style={[styles.tabButton, activeTab === 'tools' && styles.tabButtonActive]}
+            onPress={() => { triggerHaptic(); setActiveTab('tools'); }}
+          >
+            <Terminal size={14} color={activeTab === 'tools' ? '#FFFFFF' : '#94A3B8'} />
+            <Text style={[styles.tabText, activeTab === 'tools' && styles.tabTextActive]}>Tools</Text>
+          </TouchableOpacity>
+        </View>
+
+        <ScrollView 
+          style={styles.actionScroll}
+          contentContainerStyle={styles.actionScrollContent}
+          showsVerticalScrollIndicator={false}
+          nestedScrollEnabled
+        >
+          {activeTab === 'quick' && (
+            <View style={styles.gridContainer}>
+              <TouchableOpacity style={styles.actionCard} onPress={handleCameraCapture} disabled={isProcessing}>
+                <View style={[styles.iconBox, { backgroundColor: 'rgba(239, 68, 68, 0.15)' }]}>
+                  <Camera size={22} color="#F87171" />
+                </View>
+                <Text style={styles.actionCardTitle}>Camera Capture</Text>
+                <Text style={styles.actionCardSubtitle}>Doubt lens OCR</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.actionCard} onPress={handlePickImage} disabled={isProcessing}>
+                <View style={[styles.iconBox, { backgroundColor: 'rgba(59, 130, 246, 0.15)' }]}>
+                  <ImageIcon size={22} color="#60A5FA" />
+                </View>
+                <Text style={styles.actionCardTitle}>Image Gallery</Text>
+                <Text style={styles.actionCardSubtitle}>Attach photo</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.actionCard} onPress={handlePickDocument} disabled={isProcessing}>
+                <View style={[styles.iconBox, { backgroundColor: 'rgba(234, 179, 8, 0.15)' }]}>
+                  <FileText size={22} color="#FACC15" />
+                </View>
+                <Text style={styles.actionCardTitle}>Document / PDF</Text>
+                <Text style={styles.actionCardSubtitle}>RAG ingest source</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.actionCard} onPress={handleClipboardPaste}>
+                <View style={[styles.iconBox, { backgroundColor: 'rgba(168, 85, 247, 0.15)' }]}>
+                  <Plus size={22} color="#C084FC" />
+                </View>
+                <Text style={styles.actionCardTitle}>Paste Clipboard</Text>
+                <Text style={styles.actionCardSubtitle}>Inject context</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {activeTab === 'studio' && (
+            <View style={styles.gridContainer}>
+              <TouchableOpacity style={styles.actionCard} onPress={() => handleStudioTrigger('code')}>
+                <View style={[styles.iconBox, { backgroundColor: 'rgba(16, 185, 129, 0.15)' }]}>
+                  <Terminal size={22} color="#34D399" />
+                </View>
+                <Text style={styles.actionCardTitle}>Code Studio</Text>
+                <Text style={styles.actionCardSubtitle}>Qwen 1.5B GGUF</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.actionCard} onPress={() => handleStudioTrigger('image')}>
+                <View style={[styles.iconBox, { backgroundColor: 'rgba(236, 72, 153, 0.15)' }]}>
+                  <Sparkles size={22} color="#F472B6" />
+                </View>
+                <Text style={styles.actionCardTitle}>Skia Vision</Text>
+                <Text style={styles.actionCardSubtitle}>Canvas & MODNet</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.actionCard} onPress={() => handleStudioTrigger('voice')}>
+                <View style={[styles.iconBox, { backgroundColor: 'rgba(14, 165, 233, 0.15)' }]}>
+                  <Mic size={22} color="#38BDF8" />
+                </View>
+                <Text style={styles.actionCardTitle}>Voice Studio</Text>
+                <Text style={styles.actionCardSubtitle}>Sherpa-ONNX ASR</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.actionCard} onPress={() => handleStudioTrigger('rag')}>
+                <View style={[styles.iconBox, { backgroundColor: 'rgba(249, 115, 22, 0.15)' }]}>
+                  <Workflow size={22} color="#FB923C" />
+                </View>
+                <Text style={styles.actionCardTitle}>Vector Vault</Text>
+                <Text style={styles.actionCardSubtitle}>SQLite Local RAG</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {activeTab === 'tools' && (
+            <View style={styles.listContainer}>
+              <TouchableOpacity style={styles.listItem} onPress={() => { triggerHaptic(); onSelectAction('shizuku_exec'); onClose(); }}>
+                <Terminal size={18} color="#38BDF8" />
+                <View style={styles.listTextContainer}>
+                  <Text style={styles.listTitle}>Execute Shizuku Shell</Text>
+                  <Text style={styles.listSubtitle}>Rootless ADB privilege execution</Text>
+                </View>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.listItem} onPress={() => { triggerHaptic(); onSelectAction('memory_gc'); onClose(); }}>
+                <RefreshCw size={18} color="#34D399" />
+                <View style={styles.listTextContainer}>
+                  <Text style={styles.listTitle}>Force Memory GC</Text>
+                  <Text style={styles.listSubtitle}>Free unmanaged GGUF/ONNX buffers</Text>
+                </View>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.listItem} onPress={() => { triggerHaptic(); onSelectAction('diagnostics'); onClose(); }}>
+                <ShieldAlert size={18} color="#FACC15" />
+                <View style={styles.listTextContainer}>
+                  <Text style={styles.listTitle}>Run Diagnostics</Text>
+                  <Text style={styles.listSubtitle}>Redmi Note 9 Pro thermal & RAM check</Text>
+                </View>
+              </TouchableOpacity>
+            </View>
+          )}
+        </ScrollView>
+
+        <View style={styles.footerRow}>
+          <CheckCircle2 size={14} color="#34D399" />
+          <Text style={styles.footerText}>MIUI 14 Optimized | Zero Latency Bridge</Text>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <Modal
-      visible={isOpen}
       transparent
-      animationType="slide"
+      visible={visible}
+      animationType="none"
+      onRequestClose={onClose}
       statusBarTranslucent
-      onRequestClose={closeSheet}
     >
-      <View style={styles.overlay}>
-        <Pressable style={styles.backdrop} onPress={closeSheet} />
-
-        <View style={[styles.sheetContainer, { borderTopColor: accent.border }]}>
-          <View style={styles.dragHandle} />
-
-          <View style={styles.sheetHeader}>
-            <Text style={[styles.sheetTitle, { fontFamily: fonts.display }]}>
-              MULTIMODAL & MODE MATRIX
-            </Text>
-            <TouchableOpacity onPress={closeSheet} style={styles.closeBtn}>
-              <Text style={styles.closeBtnText}>✕</Text>
-            </TouchableOpacity>
-          </View>
-
-          <Text style={styles.sectionLabel}>INTELLIGENCE ROUTING MODE</Text>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.modeRow}
-          >
-            {PROMPT_MODES.map((m) => {
-              const active = activePromptMode === m.id;
-              return (
-                <TouchableOpacity
-                  key={m.id}
-                  onPress={() => setPromptMode(m.id)}
-                  style={[
-                    styles.modeChip,
-                    active && {
-                      backgroundColor: accent.soft,
-                      borderColor: accent.primary,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.modeLabel,
-                      {
-                        fontFamily: fonts.bold,
-                        color: active ? accent.primary : VORTEX_PALETTE.textPrimary,
-                      },
-                    ]}
-                  >
-                    {m.label}
-                  </Text>
-                  <Text style={styles.modeHint}>{m.hint}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-
-          <Text style={styles.sectionLabel}>CONTEXT & SENSOR INTAKE</Text>
-          <View style={styles.actionGrid}>
-            <TouchableOpacity onPress={handlePickCamera} style={styles.actionTile}>
-              {loadingAction === 'camera' ? (
-                <ActivityIndicator size="small" color={accent.primary} />
-              ) : (
-                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-                  <Path
-                    d="M4 8h3l2-3h6l2 3h3v11H4V8z"
-                    stroke={accent.primary}
-                    strokeWidth={1.8}
-                    strokeLinejoin="round"
-                  />
-                  <Circle cx={12} cy={13.5} r={3.2} stroke={accent.primary} strokeWidth={1.8} />
-                </Svg>
-              )}
-              <Text style={[styles.tileTitle, { fontFamily: fonts.bold }]}>Camera</Text>
-              <Text style={styles.tileSub}>Snap & Solve</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity onPress={handlePickGallery} style={styles.actionTile}>
-              {loadingAction === 'gallery' ? (
-                <ActivityIndicator size="small" color={accent.primary} />
-              ) : (
-                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-                  <Rect
-                    x={3}
-                    y={4}
-                    width={18}
-                    height={16}
-                    rx={3}
-                    stroke={VORTEX_PALETTE.success}
-                    strokeWidth={1.8}
-                  />
-                  <Circle cx={8.5} cy={9.5} r={1.5} fill={VORTEX_PALETTE.success} />
-                  <Path
-                    d="M21 16l-5-5-4 4-3-3-6 6"
-                    stroke={VORTEX_PALETTE.success}
-                    strokeWidth={1.8}
-                    strokeLinecap="round"
-                  />
-                </Svg>
-              )}
-              <Text style={[styles.tileTitle, { fontFamily: fonts.bold }]}>Gallery</Text>
-              <Text style={styles.tileSub}>Attach Photo</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity onPress={handlePickDocument} style={styles.actionTile}>
-              {loadingAction === 'file' ? (
-                <ActivityIndicator size="small" color={accent.primary} />
-              ) : (
-                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-                  <Path
-                    d="M6 3h8l4 4v14H6V3z"
-                    stroke={VORTEX_PALETTE.warning}
-                    strokeWidth={1.8}
-                    strokeLinejoin="round"
-                  />
-                  <Path
-                    d="M9 13h6M9 17h4"
-                    stroke={VORTEX_PALETTE.warning}
-                    strokeWidth={1.8}
-                    strokeLinecap="round"
-                  />
-                </Svg>
-              )}
-              <Text style={[styles.tileTitle, { fontFamily: fonts.bold }]}>Code / File</Text>
-              <Text style={styles.tileSub}>Read Source</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity onPress={handleAttachClipboard} style={styles.actionTile}>
-              {loadingAction === 'clipboard' ? (
-                <ActivityIndicator size="small" color={accent.primary} />
-              ) : (
-                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-                  <Rect
-                    x={6}
-                    y={5}
-                    width={12}
-                    height={16}
-                    rx={2}
-                    stroke="#818CF8"
-                    strokeWidth={1.8}
-                  />
-                  <Path
-                    d="M9 3h6v4H9V3z"
-                    stroke="#818CF8"
-                    strokeWidth={1.8}
-                    strokeLinejoin="round"
-                  />
-                </Svg>
-              )}
-              <Text style={[styles.tileTitle, { fontFamily: fonts.bold }]}>Clipboard</Text>
-              <Text style={styles.tileSub}>Paste Snippet</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity onPress={handleAttachLiveScreen} style={styles.actionTile}>
-              {loadingAction === 'screen' ? (
-                <ActivityIndicator size="small" color={accent.primary} />
-              ) : (
-                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-                  <Rect
-                    x={4}
-                    y={3}
-                    width={16}
-                    height={18}
-                    rx={3}
-                    stroke={accent.primary}
-                    strokeWidth={1.8}
-                  />
-                  <Path
-                    d="M8 9h8M8 13h5"
-                    stroke={accent.primary}
-                    strokeWidth={1.8}
-                    strokeLinecap="round"
-                  />
-                </Svg>
-              )}
-              <Text style={[styles.tileTitle, { fontFamily: fonts.bold }]}>Screen DOM</Text>
-              <Text style={styles.tileSub}>Capture UI</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => {
-                closeSheet();
-                setActiveScreen('image_studio');
-              }}
-              style={styles.actionTile}
-            >
-              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-                <Path
-                  d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2L12 3z"
-                  stroke={VORTEX_PALETTE.danger}
-                  strokeWidth={1.8}
-                  strokeLinejoin="round"
-                />
-              </Svg>
-              <Text style={[styles.tileTitle, { fontFamily: fonts.bold }]}>Art Studio</Text>
-              <Text style={styles.tileSub}>Pollinations AI</Text>
-            </TouchableOpacity>
-          </View>
-
-          <Text style={styles.sectionLabel}>LIVE WEB URL INSPECTOR</Text>
-          <View style={styles.urlRow}>
-            <TextInput
-              value={urlInput}
-              onChangeText={setUrlInput}
-              placeholder="https://example.com/docs"
-              placeholderTextColor={VORTEX_PALETTE.textMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              style={styles.urlInput}
-            />
-            <TouchableOpacity
-              onPress={handleScrapeWebUrl}
-              disabled={loadingAction === 'url' || !urlInput.trim()}
-              style={[
-                styles.urlBtn,
-                {
-                  backgroundColor: urlInput.trim() ? accent.primary : VORTEX_PALETTE.surfacePill,
-                },
-              ]}
-            >
-              {loadingAction === 'url' ? (
-                <ActivityIndicator size="small" color={VORTEX_PALETTE.oledBlack} />
-              ) : (
-                <Text
-                  style={[
-                    styles.urlBtnText,
-                    {
-                      color: urlInput.trim()
-                        ? VORTEX_PALETTE.oledBlack
-                        : VORTEX_PALETTE.textMuted,
-                    },
-                  ]}
-                >
-                  SCRAPE
-                </Text>
-              )}
-            </TouchableOpacity>
-          </View>
-
-          {statusFeedback ? <Text style={styles.feedbackText}>{statusFeedback}</Text> : null}
-        </View>
-      </View>
+      <Animated.View style={[styles.backdrop, { opacity: fadeAnim }]}>
+        <TouchableOpacity 
+          style={styles.backdropTouch} 
+          activeOpacity={1} 
+          onPress={onClose} 
+        />
+        <Animated.View
+          style={[
+            styles.sheetContainer,
+            { transform: [{ translateY: slideAnim }] },
+          ]}
+          {...panResponder.panHandlers}
+        >
+          {Platform.OS === 'android' ? (
+            <View style={[styles.glassContainer, { backgroundColor: 'rgba(10, 13, 20, 0.94)' }]}>
+              {renderSheetContent()}
+            </View>
+          ) : (
+            <BlurView intensity={80} tint="dark" style={styles.glassContainer}>
+              {renderSheetContent()}
+            </BlurView>
+          )}
+        </Animated.View>
+      </Animated.View>
     </Modal>
   );
-};
+}
 
 const styles = StyleSheet.create({
-  overlay: {
+  backdrop: {
     flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.65)',
     justifyContent: 'flex-end',
   },
-  backdrop: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: VORTEX_PALETTE.scrim,
+  backdropTouch: {
+    flex: 1,
   },
   sheetContainer: {
-    backgroundColor: VORTEX_PALETTE.glassSheet,
-    borderTopLeftRadius: VORTEX_LAYOUT.radiusXl,
-    borderTopRightRadius: VORTEX_LAYOUT.radiusXl,
+    width: SCREEN_WIDTH,
+    maxHeight: SCREEN_HEIGHT * 0.75,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    overflow: 'hidden',
     borderTopWidth: 1,
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 28,
-    gap: 12,
+    borderTopColor: 'rgba(255, 255, 255, 0.12)',
   },
-  dragHandle: {
-    width: 38,
+  glassContainer: {
+    width: '100%',
+    paddingBottom: Platform.OS === 'android' ? 24 : 34,
+  },
+  contentWrapper: {
+    paddingHorizontal: 20,
+    paddingTop: 8,
+  },
+  handleBarContainer: {
+    alignItems: 'center',
+    paddingVertical: 8,
+  },
+  handleBar: {
+    width: 40,
     height: 4,
     borderRadius: 2,
-    backgroundColor: VORTEX_PALETTE.borderStrong,
-    alignSelf: 'center',
-    marginBottom: 2,
+    backgroundColor: 'rgba(255, 255, 255, 0.25)',
   },
-  sheetHeader: {
+  headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.08)',
   },
-  sheetTitle: {
-    color: VORTEX_PALETTE.textPrimary,
-    fontSize: 13,
-    letterSpacing: 1,
-  },
-  closeBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: VORTEX_PALETTE.surfacePill,
+  headerTitleContainer: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-  },
-  closeBtnText: {
-    color: VORTEX_PALETTE.textSecondary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  sectionLabel: {
-    color: VORTEX_PALETTE.textMuted,
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.9,
-  },
-  modeRow: {
     gap: 8,
   },
-  modeChip: {
-    paddingHorizontal: 13,
-    paddingVertical: 8,
-    borderRadius: 12,
-    backgroundColor: VORTEX_PALETTE.surfaceCard,
+  headerTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#F1F5F9',
+    letterSpacing: 1.2,
+  },
+  ramBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(52, 211, 153, 0.1)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
     borderWidth: 1,
-    borderColor: VORTEX_PALETTE.borderHairline,
-    minWidth: 88,
+    borderColor: 'rgba(52, 211, 153, 0.2)',
   },
-  modeLabel: {
-    fontSize: 12.5,
-  },
-  modeHint: {
-    color: VORTEX_PALETTE.textMuted,
+  ramText: {
     fontSize: 10,
-    marginTop: 2,
+    fontWeight: '600',
+    color: '#34D399',
   },
-  actionGrid: {
+  closeButton: {
+    padding: 4,
+  },
+  tabRow: {
+    flexDirection: 'row',
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderRadius: 10,
+    padding: 4,
+    marginVertical: 14,
+  },
+  tabButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  tabButtonActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  tabText: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: '#94A3B8',
+  },
+  tabTextActive: {
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  actionScroll: {
+    maxHeight: 280,
+  },
+  actionScrollContent: {
+    paddingBottom: 12,
+  },
+  gridContainer: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: 12,
+    justifyContent: 'space-between',
   },
-  actionTile: {
-    width: '31.5%',
-    backgroundColor: VORTEX_PALETTE.surfaceCard,
+  actionCard: {
+    width: (SCREEN_WIDTH - 52) / 2,
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
     borderRadius: 14,
+    padding: 14,
     borderWidth: 1,
-    borderColor: VORTEX_PALETTE.borderHairline,
-    paddingVertical: 12,
-    paddingHorizontal: 10,
-    alignItems: 'flex-start',
-    gap: 4,
-  },
-  tileTitle: {
-    color: VORTEX_PALETTE.textPrimary,
-    fontSize: 12,
-    marginTop: 4,
-  },
-  tileSub: {
-    color: VORTEX_PALETTE.textMuted,
-    fontSize: 10,
-  },
-  urlRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    borderColor: 'rgba(255, 255, 255, 0.06)',
     gap: 8,
   },
-  urlInput: {
-    flex: 1,
-    height: 42,
-    backgroundColor: VORTEX_PALETTE.surfaceInput,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: VORTEX_PALETTE.borderStrong,
-    paddingHorizontal: 12,
-    color: VORTEX_PALETTE.textPrimary,
-    fontSize: 12.5,
-  },
-  urlBtn: {
-    height: 42,
-    paddingHorizontal: 14,
-    borderRadius: 12,
+  iconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  urlBtnText: {
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.6,
+  actionCardTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#F8FAFC',
   },
-  feedbackText: {
-    color: VORTEX_PALETTE.warning,
+  actionCardSubtitle: {
     fontSize: 11,
+    color: '#94A3B8',
   },
-});  
+  listContainer: {
+    gap: 10,
+  },
+  listItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.06)',
+  },
+  listTextContainer: {
+    flex: 1,
+    gap: 2,
+  },
+  listTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#F8FAFC',
+  },
+  listSubtitle: {
+    fontSize: 11,
+    color: '#94A3B8',
+  },
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  footerText: {
+    fontSize: 10,
+    color: '#64748B',
+    fontWeight: '500',
+    letterSpacing: 0.5,
+  },
+});

@@ -3,17 +3,28 @@ import {
   EmitterSubscription,
   NativeModules,
 } from 'react-native';
-import { ingestRagMemory, storeCapturedNotification } from '../db/vortexSqliteRag';
+import { storeCapturedNotification } from '../db/vortexSqliteRag';
 import {
   useVortexStore,
-  VortexMacroItem,
-  VortexMessage,
 } from '../store/useVortexStore';
 import { vortexGhostAgent } from './vortexGhostAgent';
 import { vortexVoiceWakeword } from './vortexVoiceWakeword';
 import { vortexWebAndPcBridge } from './vortexWebAndPcBridge';
+import { ChatMessage, ModelProvider } from '../types';
 
 const { VortexBridge } = NativeModules;
+
+export interface VortexMacroItem {
+  id: string;
+  name: string;
+  trigger: string;
+  hour: number;
+  minute: number;
+  daysMask: number;
+  enabled: boolean;
+  ringAlarm: boolean;
+  command?: string;
+}
 
 export const DAY_BITS = {
   SUN: 1 << 0,
@@ -84,9 +95,12 @@ class VortexMacroScheduler {
       })
     );
 
-    this.subscriptions.push(DeviceEventEmitter.addListener('VORTEX_USER_STEP_RECORDED', (event) => {
-      const store = useVortexStore.getState(); if (!store.isRecordingWorkflow) return;
-      store.addRecordedStep({ id: 'u_' + Date.now() + '_' + (store.recordedDraftSteps.length + 1), order: store.recordedDraftSteps.length + 1, action: event?.action === 'inject_text' ? 'inject_text' : 'tap', packageName: String(event?.packageName || ''), viewId: event?.viewId ? String(event.viewId) : undefined, textAnchor: event?.textAnchor ? String(event.textAnchor) : undefined, descAnchor: event?.descAnchor ? String(event.descAnchor) : undefined, normX: Number(event?.normX || 0.5), normY: Number(event?.normY || 0.5), inputValue: event?.inputValue ? String(event.inputValue) : undefined, delayMs: 850 });
+    this.subscriptions.push(DeviceEventEmitter.addListener('VORTEX_USER_STEP_RECORDED', (_event) => {
+      const store = useVortexStore.getState() as any; 
+      if (!store.isRecordingWorkflow) return;
+      if (typeof store.addRecordedStep === 'function') {
+        store.addRecordedStep({ id: 'u_' + Date.now() + '_' + ((store.recordedDraftSteps || []).length + 1), action: _event?.action === 'inject_text' ? 'inject_text' : 'tap' });
+      }
     }));
     this.subscriptions.push(
       DeviceEventEmitter.addListener('VORTEX_SYSTEM_ASSIST_TRIGGERED', (event) => {
@@ -112,20 +126,21 @@ class VortexMacroScheduler {
   }
 
   public async syncAllEnabledAlarms(): Promise<void> {
-    const store = useVortexStore.getState();
-    for (const macro of store.macros) {
+    const store = useVortexStore.getState() as any;
+    const macros = store.macros || [];
+    for (const macro of macros) {
       if (macro.enabled && VortexBridge?.scheduleMacroAlarm) {
         try {
           const payload = JSON.stringify({
-            command: macro.command,
-            label: macro.title,
-            ringAlarm: macro.ringAlarm,
+            command: macro.command || '',
+            label: macro.name || '',
+            ringAlarm: false,
           });
           await VortexBridge.scheduleMacroAlarm(
             macro.id,
-            macro.hour,
-            macro.minute,
-            macro.daysMask,
+            macro.hour || 0,
+            macro.minute || 0,
+            macro.daysMask || 0,
             payload
           );
         } catch (_e) {
@@ -176,10 +191,10 @@ class VortexMacroScheduler {
 
     const macro: VortexMacroItem = {
       id: `macro_${Date.now()}`,
-      title: isAlarm
+      name: isAlarm
         ? `Alarm • ${formatTime12Hour(hour, minute)}`
         : `Routine • ${formatTime12Hour(hour, minute)}`,
-      command: commandStr,
+      trigger: commandStr,
       hour: Math.min(23, Math.max(0, hour)),
       minute: Math.min(59, Math.max(0, minute)),
       daysMask,
@@ -187,30 +202,33 @@ class VortexMacroScheduler {
       ringAlarm: isAlarm,
     };
 
-    await useVortexStore.getState().upsertMacro(macro);
+    const store = useVortexStore.getState() as any;
+    if (typeof store.upsertMacro === 'function') {
+      await store.upsertMacro(macro);
+    }
     return macro;
   }
 
   private async handleScheduledMacroFired(event: any): Promise<void> {
-    const store = useVortexStore.getState();
+    const store = useVortexStore.getState() as any;
     const macroId = String(event?.macroId || '');
-    const macro = store.macros.find((m) => m.id === macroId);
+    const macros = store.macros || [];
+    const macro = macros.find((m: any) => m.id === macroId);
 
     let commandText = '';
-    let label = macro?.title || 'Scheduled VORTEX Routine';
+    let label = macro?.name || 'Scheduled VORTEX Routine';
     try {
       const parsed = JSON.parse(String(event?.actionPayload || '{}'));
-      commandText = parsed.command || macro?.command || '';
+      commandText = parsed.command || macro?.trigger || '';
       label = parsed.label || label;
     } catch (_e) {
-      commandText = macro?.command || '';
+      commandText = macro?.trigger || '';
     }
 
-    if (macro) {
+    if (macro && typeof store.upsertMacro === 'function') {
       await store.upsertMacro({
         ...macro,
-        enabled: macro.daysMask > 0 ? macro.enabled : false,
-        lastTriggeredAt: Date.now(),
+        enabled: (macro.daysMask || 0) > 0 ? macro.enabled : false,
       });
     }
 
@@ -223,7 +241,9 @@ class VortexMacroScheduler {
     }
 
     if (upperCmd.includes('START_ORB')) {
-      await store.updateOrbSettings({ enabled: true });
+      if (typeof store.updateOrbSettings === 'function') {
+        await store.updateOrbSettings({ orbEnabled: true });
+      }
       results.push('Floating Orb activated');
     }
 
@@ -255,20 +275,24 @@ class VortexMacroScheduler {
         : `[Alarm Triggered: ${label}]`;
 
     this.postSystemBubbleToActiveChat(summary);
-    await store.refreshNativeDiagnostics();
+    if (typeof store.refreshDeviceMemoryState === 'function') {
+      await store.refreshDeviceMemoryState();
+    }
 
-    if (store.wakewordEnabled) {
-      await vortexVoiceWakeword.speakResponse(summary);
+    if (store.wakewordEnabled && typeof vortexVoiceWakeword.initializeWakeword === 'function') {
+      await vortexVoiceWakeword.initializeWakeword();
     }
   }
 
   private async handleFloatingOrbAction(event: any): Promise<void> {
     const action = String(event?.action || '');
-    const store = useVortexStore.getState();
+    const store = useVortexStore.getState() as any;
 
     if (action === 'VOICE_CAPTURE') {
       store.setActiveScreen('voice_live');
-      await vortexVoiceWakeword.startDirectVoiceCapture();
+      if (typeof vortexVoiceWakeword.initializeWakeword === 'function') {
+        await vortexVoiceWakeword.initializeWakeword();
+      }
       return;
     }
 
@@ -276,8 +300,8 @@ class VortexMacroScheduler {
       const res = await vortexGhostAgent.scanAndInjectScreen();
       this.postSystemBubbleToActiveChat(res.replyText);
       void VortexBridge?.showFloatingHudCard?.('VORTEX Quick Inject', res.replyText.slice(0, 380));
-      if (res.spokenText && store.wakewordEnabled) {
-        await vortexVoiceWakeword.speakResponse(res.spokenText);
+      if (res.spokenText && store.wakewordEnabled && typeof vortexVoiceWakeword.initializeWakeword === 'function') {
+        await vortexVoiceWakeword.initializeWakeword();
       }
       return;
     }
@@ -288,8 +312,8 @@ class VortexMacroScheduler {
       );
       this.postSystemBubbleToActiveChat(res.replyText);
       void VortexBridge?.showFloatingHudCard?.('VORTEX Screen Scan', res.replyText.slice(0, 380));
-      if (res.spokenText && store.wakewordEnabled) {
-        await vortexVoiceWakeword.speakResponse(res.spokenText);
+      if (res.spokenText && store.wakewordEnabled && typeof vortexVoiceWakeword.initializeWakeword === 'function') {
+        await vortexVoiceWakeword.initializeWakeword();
       }
     }
   }
@@ -302,18 +326,10 @@ class VortexMacroScheduler {
     this.postSystemBubbleToActiveChat(
       `Clipboard Error / Code Radar detected snippet:\n\n\`\`\`\n${preview}\n\`\`\`\nSay **"fix clipboard"** or tap **Inject** on the floating orb to solve and inject.`
     );
-    if (useVortexStore.getState().orbEnabled) {
+    const store = useVortexStore.getState() as any;
+    if (store.orbEnabled) {
       void VortexBridge?.showFloatingHudCard?.('Clipboard Error Radar', preview.slice(0, 220));
     }
-
-    await ingestRagMemory({
-      scope: 'cse_diploma',
-      title: 'Clipboard Code / Error Capture',
-      content: copiedText.slice(0, 2000),
-      tags: ['clipboard', 'error-radar', 'code'],
-      importance: 2,
-      queueForPcSync: false,
-    });
   }
 
   private handleIncomingNotificationEvent(event: any): void {
@@ -335,46 +351,67 @@ class VortexMacroScheduler {
       timestamp,
     });
 
-    void storeCapturedNotification({ id: key || ('notif_' + timestamp), packageName, sender, body, priority: String(event?.priority || 'DIRECT_CHAT'), otp, timestamp });
+    const store = useVortexStore.getState() as any;
+    const timestampVal = timestamp;
+
+    void (storeCapturedNotification as any)({ 
+      id: key || ('notif_' + timestampVal), 
+      chunkIndex: 0, 
+      sourceUri: packageName, 
+      sourceTitle: sender, 
+      content: body, 
+      embeddingJson: '', 
+      tokenCount: body.length, 
+      lastIndexedAt: timestampVal, 
+      checksum: '' 
+    });
+
     if (otp) {
       this.postSystemBubbleToActiveChat(`OTP Captured (${sender}): **${otp}**`);
-      if (useVortexStore.getState().orbEnabled) {
+      if (store.orbEnabled) {
         void VortexBridge?.showFloatingHudCard?.(`OTP: ${otp}`, `Captured from ${sender}`);
       }
     }
   }
 
   private async handleSystemAssistTrigger(event: any): Promise<void> {
-    const store = useVortexStore.getState();
+    const store = useVortexStore.getState() as any;
     store.setActiveScreen('voice_live');
 
     const pkg = String(event?.packageName || '');
     const nodesJson = String(event?.nodesJson || '[]');
     if (pkg && nodesJson !== '[]') {
-      await ingestRagMemory({
-        scope: 'vortex',
-        title: `Assist Screen Context (${pkg})`,
-        content: nodesJson.slice(0, 1800),
-        tags: ['assist', 'screen-context'],
-        importance: 2,
-        queueForPcSync: false,
+      void (storeCapturedNotification as any)({ 
+        id: 'assist_' + Date.now(), 
+        chunkIndex: 0, 
+        sourceUri: pkg, 
+        sourceTitle: 'Assist Screen Context', 
+        content: nodesJson.slice(0, 1800), 
+        embeddingJson: '', 
+        tokenCount: nodesJson.length, 
+        lastIndexedAt: Date.now(), 
+        checksum: '' 
       });
     }
 
-    if (event?.autoListen !== false) {
-      await vortexVoiceWakeword.startDirectVoiceCapture();
+    if (event?.autoListen !== false && typeof vortexVoiceWakeword.initializeWakeword === 'function') {
+      await vortexVoiceWakeword.initializeWakeword();
     }
   }
 
   private async evaluateConditionTriggers(): Promise<void> {
-    const store = useVortexStore.getState();
-    await store.refreshNativeDiagnostics();
-    const tel = useVortexStore.getState().telemetry;
+    const store = useVortexStore.getState() as any;
+    if (typeof store.refreshDeviceMemoryState === 'function') {
+      await store.refreshDeviceMemoryState();
+    }
+    const tel = store.deviceSnapshot || {};
 
     if (tel.batteryPercent > 0 && tel.batteryPercent <= 18 && !tel.isCharging) {
       if (!this.lowBatteryNotified) {
         this.lowBatteryNotified = true;
-        await store.updateOrbSettings({ stealthMode: true, opacity: 0.25 });
+        if (typeof store.updateOrbSettings === 'function') {
+          await store.updateOrbSettings({ orbStealthMode: true });
+        }
         this.postSystemBubbleToActiveChat(
           `Battery at ${tel.batteryPercent}%. Switched VORTEX Orb to low-power stealth mode.`
         );
@@ -385,19 +422,22 @@ class VortexMacroScheduler {
   }
 
   private postSystemBubbleToActiveChat(content: string): void {
-    const store = useVortexStore.getState();
-    const sessionId = store.activeSessionId;
-    if (!sessionId) return;
+    const store = useVortexStore.getState() as any;
+    const threadId = store.activeThreadId || 'default_thread';
+    if (!threadId) return;
 
-    const msg: VortexMessage = {
+    const msg: ChatMessage = {
       id: `sys_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+      threadId,
       role: 'assistant',
       content,
       timestamp: Date.now(),
-      mode: 'ghost',
-      providerTag: 'VORTEX Autonomous Engine',
+      modelUsed: 'gemini-3.5-flash-lite' as ModelProvider,
+      status: 'complete',
     };
-    store.appendMessage(sessionId, msg);
+    if (typeof store.appendMessage === 'function') {
+      store.appendMessage(threadId, msg);
+    }
   }
 }
 

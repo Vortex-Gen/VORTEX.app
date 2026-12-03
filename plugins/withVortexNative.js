@@ -45,6 +45,31 @@ const withVortexManifest = (config) => {
 
     app.$['android:requestLegacyExternalStorage'] = 'true';
     app.$['android:usesCleartextTraffic'] = 'true';
+
+    const permissions = ensureArray(manifest, 'uses-permission');
+    const requiredPermissions = [
+      'android.permission.SYSTEM_ALERT_WINDOW',
+      'android.permission.RECORD_AUDIO',
+      'android.permission.FOREGROUND_SERVICE',
+      'android.permission.FOREGROUND_SERVICE_MICROPHONE',
+      'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+      'android.permission.WAKE_LOCK',
+      'android.permission.RECEIVE_BOOT_COMPLETED',
+      'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+      'android.permission.MANAGE_EXTERNAL_STORAGE',
+      'android.permission.READ_EXTERNAL_STORAGE',
+      'android.permission.WRITE_EXTERNAL_STORAGE',
+      'android.permission.READ_MEDIA_IMAGES',
+      'android.permission.QUERY_ALL_PACKAGES',
+      'moe.shizuku.manager.permission.API_V23',
+    ];
+
+    for (const perm of requiredPermissions) {
+      if (!permissions.some((p) => p.$ && p.$['android:name'] === perm)) {
+        permissions.push({ $: { 'android:name': perm } });
+      }
+    }
+
     const queries = ensureArray(manifest, 'queries');
     const hasMainQuery = queries.some(
       (q) =>
@@ -60,12 +85,25 @@ const withVortexManifest = (config) => {
         intent: [
           { action: [{ $: { 'android:name': 'android.intent.action.MAIN' } }] },
           { action: [{ $: { 'android:name': 'android.speech.RecognitionService' } }] },
+          { action: [{ $: { 'android:name': 'moe.shizuku.manager.action.API_V23' } }] },
         ],
       });
     }
 
     const services = ensureArray(app, 'service');
     const receivers = ensureArray(app, 'receiver');
+    const providers = ensureArray(app, 'provider');
+
+    upsertByName(providers, {
+      $: {
+        'android:name': 'rikka.shizuku.ShizukuProvider',
+        'android:authorities': '${applicationId}.shizuku',
+        'android:multiprocess': 'false',
+        'android:enabled': 'true',
+        'android:exported': 'true',
+        'android:permission': 'android.permission.INTERACT_ACROSS_USERS_FULL',
+      },
+    });
 
     upsertByName(services, {
       $: {
@@ -94,7 +132,7 @@ const withVortexManifest = (config) => {
       $: {
         'android:name': 'com.vortex.app.VortexFloatingService',
         'android:exported': 'false',
-        'android:foregroundServiceType': 'specialUse',
+        'android:foregroundServiceType': 'specialUse|microphone|dataSync',
       },
       property: [
         {
@@ -105,7 +143,6 @@ const withVortexManifest = (config) => {
         },
       ],
     });
-
 
     upsertByName(services, {
       $: {
@@ -210,14 +247,47 @@ const withVortexGradle = (config) => {
     if (!contents.includes('androidx.security:security-crypto')) {
       contents = contents.replace(
         /dependencies\s*\{/,
-        `dependencies {\n    implementation("androidx.security:security-crypto:1.1.0-alpha06")\n    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")`
+        `dependencies {\n    implementation("androidx.security:security-crypto:1.1.0-alpha06")\n    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")\n    implementation("androidx.work:work-runtime-ktx:2.9.1")\n    implementation("dev.rikka.shizuku:api:13.1.5")\n    implementation("dev.rikka.shizuku:provider:13.1.5")\n    implementation("com.squareup.okhttp3:okhttp:4.12.0")`
       );
     }
 
     if (!contents.includes('pickFirst("**/libc++_shared.so")')) {
       contents = contents.replace(
         /android\s*\{/,
-        `android {\n    packagingOptions {\n        pickFirst("**/libc++_shared.so")\n        exclude("META-INF/DEPENDENCIES")\n    }`
+        `android {\n    packagingOptions {\n        pickFirst("**/libc++_shared.so")\n        pickFirst("**/libonnxruntime.so")\n        pickFirst("**/libsherpa-onnx-jni.so")\n        pickFirst("**/libllama.so")\n        pickFirst("**/libggml.so")\n        exclude("META-INF/DEPENDENCIES")\n    }\n    ndkVersion "26.1.10909125"\n    defaultConfig {\n        ndk {\n            abiFilters "arm64-v8a"\n        }\n    }`
+      );
+    } else {
+      if (!contents.includes('pickFirst("**/libllama.so")')) {
+        contents = contents.replace(
+          /packagingOptions\s*\{/,
+          `packagingOptions {\n        pickFirst("**/libllama.so")\n        pickFirst("**/libggml.so")`
+        );
+      }
+    }
+
+    if (!contents.includes('abiFilters "arm64-v8a"')) {
+      contents = contents.replace(
+        /defaultConfig\s*\{/,
+        `defaultConfig {\n        ndk {\n            abiFilters "arm64-v8a"\n        }`
+      );
+    }
+
+    const vortexAbiExpansionPassBlock = `
+    flavorDimensions "abi"
+    productFlavors {
+        arm64 {
+            dimension "abi"
+            ndk {
+                abiFilters "arm64-v8a"
+            }
+        }
+    }
+    `;
+
+    if (!contents.includes('dimension "abi"')) {
+      contents = contents.replace(
+        /defaultConfig\s*\{/,
+        `${vortexAbiExpansionPassBlock}\n    defaultConfig {`
       );
     }
 
@@ -261,10 +331,35 @@ const withVortexFiles = (config) => {
       fs.mkdirSync(valuesDest, { recursive: true });
 
       const nativeSrc = path.join(root, 'android-native');
+      const requiredKotlinFiles = [
+        'VortexAccessibilityService.kt',
+        'VortexAlarmMacroReceiver.kt',
+        'VortexBootReceiver.kt',
+        'VortexBridgeModule.kt',
+        'VortexBridgePackage.kt',
+        'VortexFloatingService.kt',
+        'VortexMemoryArbiter.kt',
+        'VortexNotificationListener.kt',
+        'VortexTileService.kt',
+        'VortexVoiceEngine.kt',
+        'VortexVoiceInteractionService.kt',
+        'VortexVoiceSessionService.kt',
+      ];
+
       if (fs.existsSync(nativeSrc)) {
+        for (const file of requiredKotlinFiles) {
+          const srcFile = path.join(nativeSrc, file);
+          const destFile = path.join(javaDest, file);
+          if (fs.existsSync(srcFile)) {
+            fs.copyFileSync(srcFile, destFile);
+          }
+        }
         const files = fs.readdirSync(nativeSrc).filter((f) => f.endsWith('.kt'));
         for (const file of files) {
-          fs.copyFileSync(path.join(nativeSrc, file), path.join(javaDest, file));
+          const destFile = path.join(javaDest, file);
+          if (!fs.existsSync(destFile)) {
+            fs.copyFileSync(path.join(nativeSrc, file), destFile);
+          }
         }
       }
 
@@ -318,6 +413,45 @@ const withVortexFiles = (config) => {
         fs.writeFileSync(voiceGradlePath, vg);
       }
 
+      const localPropsPath = path.join(root, 'android', 'local.properties');
+      if (!fs.existsSync(localPropsPath)) {
+        const sdkDir = process.env.ANDROID_HOME || '/root/android-sdk';
+        fs.writeFileSync(localPropsPath, `sdk.dir=${sdkDir}\n`);
+      }
+
+      const vortexAbiRegistryFile = path.join(javaDest, 'VortexAbiRegistry.kt');
+      if (!fs.existsSync(vortexAbiRegistryFile)) {
+        const registryContent = `package com.vortex.app
+
+import android.os.Build
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReactContextBaseJavaModule
+import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.Promise
+
+class VortexAbiRegistry(reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
+    override fun getName(): String {
+        return "VortexAbiRegistry"
+    }
+
+    @ReactMethod
+    fun getSupportedAbis(promise: Promise) {
+        try {
+            val abis = Build.SUPPORTED_ABIS
+            val result = com.facebook.react.bridge.Arguments.createArray()
+            for (abi in abis) {
+                result.pushString(abi)
+            }
+            promise.resolve(result)
+        } catch (e: Exception) {
+            promise.reject("ABI_ERROR", e.message ?: "Unknown error")
+        }
+    }
+}
+`;
+        fs.writeFileSync(vortexAbiRegistryFile, registryContent);
+      }
+
       return cfg;
     },
   ]);
@@ -328,7 +462,7 @@ module.exports = function withVortexNative(config) {
   config = withVortexGradle(config);
   config = withVortexMainApp(config);
   config = withVortexFiles(config);
-    config = withGradleProperties(config, (modConfig) => {
+  config = withGradleProperties(config, (modConfig) => {
     const props = modConfig.modResults;
     const setProp = (key, value) => {
       const idx = props.findIndex((item) => item.type === 'property' && item.key === key);
@@ -342,6 +476,10 @@ module.exports = function withVortexNative(config) {
     setProp('reactNativeArchitectures', 'arm64-v8a');
     setProp('android.useAndroidX', 'true');
     setProp('android.enableJetifier', 'true');
+    setProp('org.gradle.jvmargs', '-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8');
+    setProp('org.gradle.parallel', 'true');
+    setProp('org.gradle.caching', 'true');
+    setProp('org.gradle.configureondemand', 'true');
     return modConfig;
   });
   return config;
