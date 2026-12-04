@@ -1,9 +1,9 @@
+import * as DocumentPicker from 'expo-document-picker';
 import * as SecureStore from 'expo-secure-store';
-import { CheckCircle2, Cpu, Download, Key, RefreshCw, Shield, Sparkles, Volume2, X } from 'lucide-react-native';
-import { Modal } from 'react-native';
-import { VortexSelfEvolveSheet } from '../components/VortexSelfEvolveSheet';
+import { CheckCircle2, Cpu, Download, Key, RefreshCw, Shield, Sparkles, Upload, Volume2, X } from 'lucide-react-native';
 import React, { useEffect, useState, useCallback } from 'react';
 import {
+  Modal,
   NativeModules,
   PermissionsAndroid,
   Platform,
@@ -14,8 +14,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { VortexSelfEvolveSheet } from '../components/VortexSelfEvolveSheet';
 import { scanVortexAssets, VortexAssetManifest } from '../engines/vortexAssetProvisioner';
-import { exportEncryptedBrainBackup } from '../engines/vortexBrainVault';
+import { exportEncryptedBrainBackup, importEncryptedBrainBackup } from '../engines/vortexBrainVault';
 import { getGeminiApiKeys, saveGeminiApiKeys } from '../engines/vortexLlmRouter';
 import { syncWithPcCompanion } from '../engines/vortexPcSync';
 import { useVortexStore } from '../store/useVortexStore';
@@ -39,9 +40,10 @@ export const VortexSettingsVaultScreen: React.FC = () => {
   });
   const [githubPat, setGithubPat] = useState('');
   const [backupPass, setBackupPass] = useState('vortex-sdaifny-2026');
+  const [pcHostUrl, setPcHostUrl] = useState('http://vortex.local:8765');
+  const [evolveOpen, setEvolveOpen] = useState(false);
   const [assets, setAssets] = useState<VortexAssetManifest | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
-  const [evolveOpen, setEvolveOpen] = useState(false);
   
   const loadedFontFamilies = useVortexStore((s) => s.loadedFontFamilies);
   const setLoadedFontFamilies = useVortexStore((s) => s.setLoadedFontFamilies);
@@ -52,6 +54,7 @@ export const VortexSettingsVaultScreen: React.FC = () => {
     setElSlots(await getElevenLabsSlots());
     setElCfg(await getElevenLabsConfig());
     setGithubPat((await SecureStore.getItemAsync('vortex_github_pat_v5')) || '');
+    setPcHostUrl((await SecureStore.getItemAsync('vortex_pc_host_v5')) || 'http://vortex.local:8765');
     const sc = await scanVortexAssets();
     setAssets(sc);
     if (sc.loadedFontFamilies) {
@@ -69,6 +72,7 @@ export const VortexSettingsVaultScreen: React.FC = () => {
     await saveElevenLabsSlots(elSlots);
     await saveElevenLabsConfig(elCfg);
     await SecureStore.setItemAsync('vortex_github_pat_v5', githubPat.trim());
+    await SecureStore.setItemAsync('vortex_pc_host_v5', pcHostUrl.trim());
     setStatusMsg(`Saved ${splitKeys.length} Gemini keys & 5 ElevenLabs slots`);
   };
 
@@ -288,6 +292,13 @@ export const VortexSettingsVaultScreen: React.FC = () => {
           placeholderTextColor="#64748B"
           style={styles.input}
         />
+        <TextInput
+          value={pcHostUrl}
+          onChangeText={setPcHostUrl}
+          placeholder="http://192.168.1.100:8765"
+          placeholderTextColor="#64748B"
+          style={styles.input}
+        />
         <View style={styles.row}>
           <Pressable onPress={handleExportBrain} style={styles.secondaryBtn}>
             <Download size={15} color="#38BDF8" />
@@ -295,7 +306,23 @@ export const VortexSettingsVaultScreen: React.FC = () => {
           </Pressable>
           <Pressable
             onPress={async () => {
-              const res = await syncWithPcCompanion();
+              try {
+                const picked = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
+                if (picked.canceled || !picked.assets?.[0]) return;
+                const ok = await importEncryptedBrainBackup(picked.assets[0].uri, backupPass);
+                setStatusMsg(ok ? 'Encrypted Brain restored!' : 'Invalid backup or passphrase');
+              } catch (e: any) {
+                setStatusMsg(`Restore error: ${e?.message}`);
+              }
+            }}
+            style={styles.secondaryBtn}
+          >
+            <Upload size={15} color="#34D399" />
+            <Text style={[styles.secondaryBtnText, { color: '#34D399' }]}>Import .vortex</Text>
+          </Pressable>
+          <Pressable
+            onPress={async () => {
+              const res = await syncWithPcCompanion(pcHostUrl);
               setStatusMsg(res.ok ? `PC Synced ${res.syncedItems} items` : 'PC Companion offline');
             }}
             style={styles.secondaryBtn}
@@ -303,7 +330,11 @@ export const VortexSettingsVaultScreen: React.FC = () => {
             <CheckCircle2 size={15} color="#A78BFA" />
             <Text style={[styles.secondaryBtnText, { color: '#A78BFA' }]}>Sync PC LAN</Text>
           </Pressable>
-          <Pressable onPress={() => setEvolveOpen(true)} style={styles.primaryBtn}>
+          
+        </View>
+      </View>
+
+      <Pressable onPress={() => setEvolveOpen(true)} style={styles.primaryBtn}>
         <Sparkles size={16} color="#000000" />
         <Text style={styles.primaryBtnText}>Open Self-Evolve, Live Tools & APK OTA</Text>
       </Pressable>
@@ -321,9 +352,6 @@ export const VortexSettingsVaultScreen: React.FC = () => {
           </View>
         </View>
       </Modal>
-          
-        </View>
-      </View>
     </ScrollView>
   );
 };

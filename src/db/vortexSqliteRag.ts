@@ -330,20 +330,47 @@ export async function searchRagFts(projectId: string, query: string, limit = 10)
 
 export async function searchRagVector(projectId: string, queryEmbedding: Float32Array, limit = 5): Promise<VectorSearchResult[]> {
   const db = await getVortexDatabase();
-  const rows = await db.getAllAsync<any>('SELECT * FROM sqlite_rag_records WHERE projectId = ? LIMIT ?;', projectId, limit);
-  return rows.map((r) => ({
-    record: {
-      id: r.id,
-      chunkIndex: r.chunkIndex,
-      sourceUri: r.sourceUri,
-      sourceTitle: r.sourceTitle,
-      content: r.content,
-      tokenCount: r.tokenCount,
-      lastIndexedAt: r.lastIndexedAt,
-      checksum: r.checksum,
-    },
-    similarityScore: 0.95,
-  }));
+  const rows = await db.getAllAsync<any>('SELECT * FROM sqlite_rag_records WHERE projectId = ? LIMIT 300;', projectId);
+  const scored: VectorSearchResult[] = rows.map((r) => {
+    let sim = 0;
+    let vec: Float32Array | null = null;
+    if (r.embeddingBlob && r.embeddingBlob.byteLength >= 16) {
+      vec = new Float32Array(r.embeddingBlob.buffer, r.embeddingBlob.byteOffset, Math.floor(r.embeddingBlob.byteLength / 4));
+    } else if (r.embeddingJson) {
+      try {
+        const arr = JSON.parse(r.embeddingJson);
+        if (Array.isArray(arr)) vec = new Float32Array(arr);
+      } catch {}
+    }
+    if (vec && queryEmbedding.length > 0) {
+      const len = Math.min(vec.length, queryEmbedding.length);
+      let dot = 0;
+      let normA = 0;
+      let normB = 0;
+      for (let i = 0; i < len; i++) {
+        dot += vec[i] * queryEmbedding[i];
+        normA += vec[i] * vec[i];
+        normB += queryEmbedding[i] * queryEmbedding[i];
+      }
+      const denom = Math.sqrt(normA) * Math.sqrt(normB);
+      sim = denom > 0 ? dot / denom : 0;
+    }
+    return {
+      record: {
+        id: r.id,
+        chunkIndex: r.chunkIndex,
+        sourceUri: r.sourceUri,
+        sourceTitle: r.sourceTitle,
+        content: r.content,
+        tokenCount: r.tokenCount,
+        lastIndexedAt: r.lastIndexedAt,
+        checksum: r.checksum,
+      },
+      similarityScore: Number(sim.toFixed(4)),
+    };
+  });
+  scored.sort((a, b) => b.similarityScore - a.similarityScore);
+  return scored.slice(0, limit);
 }
 
 export async function getRecentNotifications(limit = 20): Promise<any[]> {

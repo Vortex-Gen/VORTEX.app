@@ -64,5 +64,23 @@ export async function importEncryptedBrainBackup(
       [p.id, p.slug, p.name, p.stack, p.status, p.blueprintJson || '{}', p.repoUrl || '', p.updatedAt || Date.now()]
     );
   }
+  for (const pm of parsed.projectMemory || []) {
+    await db.runAsync(
+      'INSERT OR REPLACE INTO project_memory (id, projectId, memoryKey, memoryValue, updatedAt) VALUES (?, ?, ?, ?, ?)',
+      [pm.id, pm.projectId, pm.memoryKey, pm.memoryValue, pm.updatedAt || Date.now()]
+    );
+  }
+  for (const pf of parsed.projectFiles || []) {
+    await db.runAsync(
+      'INSERT OR REPLACE INTO project_files (id, projectId, filePath, content, verified, updatedAt) VALUES (?, ?, ?, ?, ?, ?)',
+      [pf.id, pf.projectId, pf.filePath, pf.content, pf.verified || 0, pf.updatedAt || Date.now()]
+    );
+  }
+  for (const c of parsed.concepts || []) {
+    await db.runAsync(
+      'INSERT OR REPLACE INTO concept_vault (id, subject, topic, prompt, answer, easeFactor, intervalDays, repetitions, nextReviewAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [c.id, c.subject, c.topic, c.prompt, c.answer, c.easeFactor ?? 2.5, c.intervalDays ?? 1, c.repetitions ?? 0, c.nextReviewAt || Date.now()]
+    );
+  }
   return true;
 }

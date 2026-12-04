@@ -374,10 +374,8 @@ class VortexGhostAgent {
       try {
         if (VortexBridge?.runTurboSweep) {
           const res = await VortexBridge.runTurboSweep();
-          const storeState = useVortexStore.getState() as any;
-          if (typeof storeState.refreshNativeDiagnostics === 'function') {
-            await storeState.refreshNativeDiagnostics();
-          }
+          const storeState = useVortexStore.getState();
+          await storeState.refreshDeviceMemoryState();
           const freed = Math.round(res?.freedMb || 0);
           const avail = Math.round(res?.freeRamMb || 0);
           const msg = `Turbo Sweep complete. Freed ${freed} MB RAM (${avail} MB available now).`;
@@ -412,7 +410,7 @@ class VortexGhostAgent {
     if (/\b(unread messages|notification summary|aaj ke messages|recent notifications|messages batao)\b/.test(lower)) {
       const notifs = await getRecentNotifications();
       if (notifs.length === 0) return { handled: true, replyText: 'No captured notifications in the last 24 hours.', spokenText: 'No unread notifications captured yet.', actionType: 'os_fast' };
-      const rawFeed = notifs.map((n: any) => '[' + n.sender + ']: ' + n.body).join('\n');
+      const rawFeed = notifs.map((n: any) => `[${n.title || n.packageName || 'App'}]: ${n.text || ''}`).join('\n');
       try {
         const messages = [{ role: 'user' as const, text: 'Summarize these recent phone notifications concisely:\n' + rawFeed }];
         const res = await generateVortexStream({ messages, onToken: () => {} });
@@ -441,6 +439,18 @@ class VortexGhostAgent {
         return { handled: true, replyText: msg, spokenText: msg, actionType: 'os_fast' };
       }
       return { handled: true, replyText: 'No recent OTP captured.', spokenText: 'No recent OTP.', actionType: 'os_fast' };
+    }
+
+    const callMatch = command.match(/^call\s+([+0-9]{7,15})$/i);
+    if (callMatch && VortexBridge?.makeDirectCall) {
+      await VortexBridge.makeDirectCall(callMatch[1]);
+      return { handled: true, replyText: `Dialing ${callMatch[1]}...`, spokenText: `Calling ${callMatch[1]}`, actionType: 'os_fast' };
+    }
+
+    const smsMatch = command.match(/^sms\s+([+0-9]{7,15})\s*(?::|-|saying)\s*(.+)$/i);
+    if (smsMatch && VortexBridge?.sendDirectSms) {
+      await VortexBridge.sendDirectSms(smsMatch[1], smsMatch[2].trim());
+      return { handled: true, replyText: `SMS sent to ${smsMatch[1]}.`, spokenText: 'SMS sent.', actionType: 'os_fast' };
     }
 
     return null;

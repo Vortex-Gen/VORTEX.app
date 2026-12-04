@@ -2,6 +2,7 @@ import * as SecureStore from 'expo-secure-store';
 import { CheckCircle2, Code2, FolderGit2, Play, Plus, Upload, X, Cpu } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import {
+  DeviceEventEmitter,
   Modal,
   Pressable,
   ScrollView,
@@ -59,6 +60,12 @@ export const VortexDevStudioScreen: React.FC = () => {
 
   useEffect(() => {
     refreshAll();
+    const sub = DeviceEventEmitter.addListener('onDevWorkerProgress', (evt: any) => {
+      if (evt?.projectId) {
+        setStatusLog(`[Worker ${evt.step}/${evt.total}] ${evt.state}: ${evt.taskId || ''}`);
+      }
+    });
+    return () => sub.remove();
   }, []);
 
   const handleCreateProject = async () => {
@@ -88,9 +95,24 @@ export const VortexDevStudioScreen: React.FC = () => {
     const jsFiles = files.filter((f) => f.filePath.endsWith('.js')).map((f) => f.content).join('\n');
     const cssFiles = files.filter((f) => f.filePath.endsWith('.css')).map((f) => f.content).join('\n');
 
-    let doc = htmlFile
-      ? htmlFile.content
-      : `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#000;color:#38BDF8;font-family:sans-serif;padding:20px}${cssFiles}</style></head><body><h2>${activeProject?.name}</h2><script>${jsFiles}</script></body></html>`;
+    let doc: string;
+    if (htmlFile) {
+      doc = htmlFile.content
+        .replace(/<link[^>]+href=["'][^"']+\.css["'][^>]*>/gi, '')
+        .replace(/<script[^>]+src=["'][^"']+\.js["'][^>]*><\/script>/gi, '');
+      if (cssFiles) {
+        doc = doc.includes('</head>')
+          ? doc.replace('</head>', `<style>${cssFiles}</style></head>`)
+          : `<style>${cssFiles}</style>${doc}`;
+      }
+      if (jsFiles) {
+        doc = doc.includes('</body>')
+          ? doc.replace('</body>', `<script>${jsFiles}</script></body>`)
+          : `${doc}<script>${jsFiles}</script>`;
+      }
+    } else {
+      doc = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#000;color:#38BDF8;font-family:sans-serif;padding:20px}${cssFiles}</style></head><body><h2>${activeProject?.name}</h2><script>${jsFiles}</script></body></html>`;
+    }
     setPreviewHtml(injectWebViewErrorBridge(doc));
   };
 

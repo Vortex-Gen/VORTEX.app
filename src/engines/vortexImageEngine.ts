@@ -629,7 +629,8 @@ export async function renderNonDestructivePipeline(
   sourceUri: string,
   state: ImageEditState,
   outputFormat: ExportImageFormat = 'jpeg',
-  quality = 0.92
+  quality = 0.92,
+  bakeColorAndLayers = true
 ): Promise<{ uri: string; width: number; height: number; sizeKb: number }> {
   const actions: ImageManipulator.Action[] = [];
 
@@ -681,58 +682,78 @@ export async function renderNonDestructivePipeline(
   });
 
   let finalUri = rendered.uri;
-  try {
-    const skData = await Skia.Data.fromURI(rendered.uri);
-    const skImg = Skia.Image.MakeImageFromEncoded(skData);
-    const surface = skImg ? Skia.Surface.MakeOffscreen(rendered.width, rendered.height) : null;
-    if (skImg && surface) {
-      const canvas = surface.getCanvas();
-      if (state.backdropColor && state.backdropColor !== 'TRANSPARENT') {
-        const bgPaint = Skia.Paint();
-        bgPaint.setColor(Skia.Color(state.backdropColor));
-        canvas.drawRect(Skia.XYWHRect(0, 0, rendered.width, rendered.height), bgPaint);
+  if (bakeColorAndLayers) {
+    try {
+      const skData = await Skia.Data.fromURI(rendered.uri);
+      const skImg = Skia.Image.MakeImageFromEncoded(skData);
+      const surface = skImg ? Skia.Surface.MakeOffscreen(rendered.width, rendered.height) : null;
+      if (skImg && surface) {
+        const canvas = surface.getCanvas();
+        if (state.backdropColor && state.backdropColor !== 'TRANSPARENT') {
+          const bgPaint = Skia.Paint();
+          bgPaint.setColor(Skia.Color(state.backdropColor));
+          canvas.drawRect(Skia.XYWHRect(0, 0, rendered.width, rendered.height), bgPaint);
+        }
+
+        const gradePaint = Skia.Paint();
+        const matrix = buildColorMatrix20(state);
+        gradePaint.setColorFilter(Skia.ColorFilter.MakeMatrix(matrix));
+        canvas.drawImageRect(
+          skImg,
+          Skia.XYWHRect(0, 0, skImg.width(), skImg.height()),
+          Skia.XYWHRect(0, 0, rendered.width, rendered.height),
+          gradePaint
+        );
+
+        if (state.vignette > 0.02) {
+          const vigPaint = Skia.Paint();
+          vigPaint.setStyle(1);
+          vigPaint.setStrokeWidth(Math.round(state.vignette * Math.min(rendered.width, rendered.height) * 0.14));
+          vigPaint.setColor(Skia.Color('#000000'));
+          vigPaint.setAlphaf(Math.min(0.85, state.vignette));
+          canvas.drawRect(Skia.XYWHRect(0, 0, rendered.width, rendered.height), vigPaint);
+        }
+
+        if (state.layers.length > 0) {
+          const fontMgr = Skia.FontMgr.System();
+          const typeface = fontMgr.matchFamilyStyle('sans-serif', { weight: 700, width: 5, slant: 0 });
+          for (const lyr of state.layers) {
+            const scaledSize = Math.max(14, (lyr.fontSize / 290) * rendered.height);
+            const skFont = typeface ? Skia.Font(typeface, scaledSize) : Skia.Font(undefined, scaledSize);
+            const x = (lyr.xPercent / 100) * rendered.width;
+            const y = (lyr.yPercent / 100) * rendered.height;
+            const measured = skFont.measureText?.(lyr.text);
+            const textW = measured?.width ?? lyr.text.length * scaledSize * 0.55;
+            const textPaint = Skia.Paint();
+            textPaint.setColor(Skia.Color(lyr.color || '#38BDF8'));
+            textPaint.setAlphaf(lyr.opacity ?? 0.95);
+            canvas.drawText(lyr.text, x - textW / 2, y, textPaint, skFont);
+          }
+        }
+
+        surface.flush();
+        const snap = surface.makeImageSnapshot();
+        const skFmt =
+          outputFormat === 'png'
+            ? ImageFormat.PNG
+            : outputFormat === 'webp'
+            ? ImageFormat.WEBP
+            : ImageFormat.JPEG;
+        const encoded = snap.encodeToBytes(skFmt, Math.round(quality * 100));
+        const rawBytes =
+          encoded instanceof Uint8Array
+            ? encoded
+            : new Uint8Array((encoded as any).buffer, (encoded as any).byteOffset || 0, (encoded as any).byteLength);
+        const ext = outputFormat === 'png' ? 'png' : outputFormat === 'webp' ? 'webp' : 'jpg';
+        const outDir = `${FileSystem.documentDirectory}Vortex/studio/rendered/`;
+        await FileSystem.makeDirectoryAsync(outDir, { intermediates: true }).catch(() => {});
+        finalUri = `${outDir}render_${Date.now()}.${ext}`;
+        await FileSystem.writeAsStringAsync(finalUri, uint8ToBase64(rawBytes), {
+          encoding: FileSystem.EncodingType.Base64,
+        });
       }
-
-      const gradePaint = Skia.Paint();
-      const matrix = buildColorMatrix20(state);
-      gradePaint.setColorFilter(Skia.ColorFilter.MakeMatrix(matrix));
-      canvas.drawImageRect(
-        skImg,
-        Skia.XYWHRect(0, 0, skImg.width(), skImg.height()),
-        Skia.XYWHRect(0, 0, rendered.width, rendered.height),
-        gradePaint
-      );
-
-      if (state.vignette > 0.02) {
-        const vigPaint = Skia.Paint();
-        vigPaint.setStyle(1);
-        vigPaint.setStrokeWidth(Math.round(state.vignette * Math.min(rendered.width, rendered.height) * 0.14));
-        vigPaint.setColor(Skia.Color('#000000'));
-        vigPaint.setAlphaf(Math.min(0.85, state.vignette));
-        canvas.drawRect(Skia.XYWHRect(0, 0, rendered.width, rendered.height), vigPaint);
-      }
-
-      const snap = surface.makeImageSnapshot();
-      const skFmt =
-        outputFormat === 'png'
-          ? ImageFormat.PNG
-          : outputFormat === 'webp'
-          ? ImageFormat.WEBP
-          : ImageFormat.JPEG;
-      const encoded = snap.encodeToBytes(skFmt, Math.round(quality * 100));
-      const rawBytes =
-        encoded instanceof Uint8Array
-          ? encoded
-          : new Uint8Array((encoded as any).buffer, (encoded as any).byteOffset || 0, (encoded as any).byteLength);
-      const ext = outputFormat === 'png' ? 'png' : outputFormat === 'webp' ? 'webp' : 'jpg';
-      const outDir = `${FileSystem.documentDirectory}Vortex/studio/rendered/`;
-      await FileSystem.makeDirectoryAsync(outDir, { intermediates: true }).catch(() => {});
-      finalUri = `${outDir}render_${Date.now()}.${ext}`;
-      await FileSystem.writeAsStringAsync(finalUri, uint8ToBase64(rawBytes), {
-        encoding: FileSystem.EncodingType.Base64,
-      });
-    }
-  } catch {}
+    } catch {}
+  }
 
   const fileInfo = await FileSystem.getInfoAsync(finalUri);
   const bytes = fileInfo.exists && !fileInfo.isDirectory ? fileInfo.size || 0 : 0;
@@ -1055,8 +1076,10 @@ export async function saveStudioExportWithRecipe(
   const exportDir = `${FileSystem.documentDirectory}Vortex/studio/exports/`;
   await FileSystem.makeDirectoryAsync(exportDir, { intermediates: true }).catch(() => {});
 
+  const extMatch = imageUri.match(/\.(png|webp|jpg|jpeg)$/i);
+  const ext = extMatch ? extMatch[1].toLowerCase() : 'jpg';
   const baseName = (customName || `vortex_edit_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '_');
-  const exportUri = `${exportDir}${baseName}.jpg`;
+  const exportUri = `${exportDir}${baseName}.${ext}`;
   const recipeUri = `${exportDir}${baseName}.vortexedit.json`;
 
   await FileSystem.copyAsync({ from: imageUri, to: exportUri });

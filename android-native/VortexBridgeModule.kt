@@ -175,14 +175,23 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun runTurboSweep(promise: Promise) {
         try {
+            val activityManager = reactContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val beforeInfo = ActivityManager.MemoryInfo()
+            activityManager?.getMemoryInfo(beforeInfo)
+
+            reactContext.cacheDir?.listFiles()?.forEach { file ->
+                if (file.isFile && (file.name.startsWith("el_") || file.name.startsWith("offline_") || file.name.startsWith("vortex_tmp_"))) {
+                    file.delete()
+                }
+            }
             System.runFinalization()
             Runtime.getRuntime().gc()
-            val activityManager = reactContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            val memInfo = ActivityManager.MemoryInfo()
-            activityManager?.getMemoryInfo(memInfo)
-            val freeMb = memInfo.availMem / (1024 * 1024)
-            val totalMb = memInfo.totalMem / (1024 * 1024)
-            val freedMb = 120L
+
+            val afterInfo = ActivityManager.MemoryInfo()
+            activityManager?.getMemoryInfo(afterInfo)
+            val freeMb = afterInfo.availMem / (1024 * 1024)
+            val totalMb = afterInfo.totalMem / (1024 * 1024)
+            val freedMb = ((afterInfo.availMem - beforeInfo.availMem) / (1024 * 1024)).coerceAtLeast(0L)
             val result = Arguments.createMap().apply {
                 putDouble("freedMb", freedMb.toDouble())
                 putDouble("freeRamMb", freeMb.toDouble())
@@ -242,6 +251,12 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
     fun openSystemSettingsScreen(type: String, promise: Promise) {
         when (type) {
             "miui_autostart" -> VortexMiuiGuardian.openAutostartSettings(reactContext)
+            "notifications" -> {
+                val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                reactContext.startActivity(intent)
+            }
             "app_info" -> {
                 val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                     data = Uri.fromParts("package", reactContext.packageName, null)
@@ -403,6 +418,11 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun startFloatingOrb(stealthMode: Boolean, promise: Promise) {
         try {
+            if (!VortexMiuiGuardian.canDrawOverlays(reactContext)) {
+                VortexMiuiGuardian.openOverlaySettings(reactContext)
+                promise.resolve(false)
+                return
+            }
             val intent = Intent(reactContext, VortexFloatingService::class.java)
             intent.action = "ACTION_START_ORB"
             intent.putExtra("stealthMode", stealthMode)

@@ -1,7 +1,9 @@
+import * as ImagePicker from 'expo-image-picker';
 import {
   BookOpen,
   Brain,
   Calculator,
+  Camera,
   CheckCircle2,
   Eye,
   FileText,
@@ -10,6 +12,7 @@ import {
   RotateCcw,
   Sparkles,
 } from 'lucide-react-native';
+import { generateVortexStream } from '../engines/vortexLlmRouter';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -124,6 +127,35 @@ export const VortexLearningStudioScreen: React.FC = () => {
     setVivaTopic(topic);
     if (!problemInput.trim()) {
       setProblemInput(`Explain ${topic} with key rules, complexity, and an exam example.`);
+    }
+  };
+
+  const handlePhotoDoubt = async () => {
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      base64: true,
+      quality: 0.8,
+    });
+    if (res.canceled || !res.assets?.[0]?.base64) return;
+    setBusyLabel('Reading & solving question photo via Gemini Vision...');
+    setRevisionSheetMd('');
+    try {
+      const out = await generateVortexStream({
+        messages: [
+          {
+            role: 'user',
+            text: `Subject: ${selectedStream}\nSolve the problem shown in this image step-by-step using **Given:**, **Formula/Logic:**, **Step-by-Step:**, **Final Answer:**, **Shortcut:**.`,
+          },
+        ],
+        inlineImages: [{ base64: res.assets[0].base64, mimeType: 'image/jpeg' }],
+        onToken: (acc) => setSolutionMarkdown(acc),
+      });
+      setSolutionMarkdown(out.text);
+      setStatusBanner('Photo doubt solved via Gemini Vision');
+    } catch (e: any) {
+      setStatusBanner(`Photo solver error: ${e?.message}`);
+    } finally {
+      setBusyLabel(null);
     }
   };
 
@@ -360,10 +392,16 @@ export const VortexLearningStudioScreen: React.FC = () => {
         <View style={styles.panelCard}>
           <View style={styles.rowBetween}>
             <Text style={styles.panelHeading}>DOUBT LENS & STEP SOLVER</Text>
-            <Pressable onPress={handleReadScreenContext} style={styles.miniActionBtn}>
-              <Eye size={13} color="#38BDF8" />
-              <Text style={styles.miniActionText}>Screen OCR</Text>
-            </Pressable>
+            <View style={{ flexDirection: 'row', gap: 12 }}>
+              <Pressable onPress={handlePhotoDoubt} style={styles.miniActionBtn}>
+                <Camera size={13} color="#34D399" />
+                <Text style={[styles.miniActionText, { color: '#34D399' }]}>Photo</Text>
+              </Pressable>
+              <Pressable onPress={handleReadScreenContext} style={styles.miniActionBtn}>
+                <Eye size={13} color="#38BDF8" />
+                <Text style={styles.miniActionText}>Screen OCR</Text>
+              </Pressable>
+            </View>
           </View>
 
           <TextInput

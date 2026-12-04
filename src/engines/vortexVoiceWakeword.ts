@@ -236,7 +236,7 @@ export async function startNativeWakewordDaemon(
       wakewordFiles: assets.wakewordFiles,
       sttFiles: assets.sttFiles,
       ttsFiles: assets.ttsFiles,
-    })); )
+    }));
   } else if (engineModule?.startVoiceLoop) {
     engineModule.startVoiceLoop(assets.wakewordDir, assets.sttDir);
     return true;

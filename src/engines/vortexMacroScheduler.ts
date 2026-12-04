@@ -146,9 +146,9 @@ class VortexMacroScheduler {
       if (macro.enabled && VortexBridge?.scheduleMacroAlarm) {
         try {
           const payload = JSON.stringify({
-            command: macro.command || '',
+            command: macro.trigger || macro.command || '',
             label: macro.name || '',
-            ringAlarm: false,
+            ringAlarm: Boolean(macro.ringAlarm),
           });
           await VortexBridge.scheduleMacroAlarm(
             macro.id,
@@ -368,17 +368,7 @@ class VortexMacroScheduler {
     const store = useVortexStore.getState() as any;
     const timestampVal = timestamp;
 
-    void (storeCapturedNotification as any)({ 
-      id: key || ('notif_' + timestampVal), 
-      chunkIndex: 0, 
-      sourceUri: packageName, 
-      sourceTitle: sender, 
-      content: body, 
-      embeddingJson: '', 
-      tokenCount: body.length, 
-      lastIndexedAt: timestampVal, 
-      checksum: '' 
-    });
+    void storeCapturedNotification(packageName, sender, body);
 
     if (otp) {
       this.postSystemBubbleToActiveChat(`OTP Captured (${sender}): **${otp}**`);
@@ -395,17 +385,7 @@ class VortexMacroScheduler {
     const pkg = String(event?.packageName || '');
     const nodesJson = String(event?.nodesJson || '[]');
     if (pkg && nodesJson !== '[]') {
-      void (storeCapturedNotification as any)({ 
-        id: 'assist_' + Date.now(), 
-        chunkIndex: 0, 
-        sourceUri: pkg, 
-        sourceTitle: 'Assist Screen Context', 
-        content: nodesJson.slice(0, 1800), 
-        embeddingJson: '', 
-        tokenCount: nodesJson.length, 
-        lastIndexedAt: Date.now(), 
-        checksum: '' 
-      });
+      void storeCapturedNotification(pkg, 'Assist Screen Context', nodesJson.slice(0, 1800));
     }
 
     if (event?.autoListen !== false && typeof vortexVoiceWakeword.initializeWakeword === 'function') {

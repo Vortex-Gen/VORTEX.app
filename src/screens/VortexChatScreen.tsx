@@ -101,9 +101,28 @@ export const VortexChatScreen: React.FC<Props> = ({
   const [attachedNotice, setAttachedNotice] = useState<string | null>(null);
   const [plusSheetOpen, setPlusSheetOpen] = useState(false);
   const [offlineMode, setOfflineMode] = useState(false);
+  const [pendingImage, setPendingImage] = useState<{ name: string; base64: string; mimeType: string } | null>(null);
 
   const handleAttachmentPicked = async (item: { name: string; uri: string; type: string }) => {
-    if (item.type === 'document') {
+    const lowerName = item.name.toLowerCase();
+    const isImage =
+      item.type === 'image' ||
+      lowerName.endsWith('.png') ||
+      lowerName.endsWith('.jpg') ||
+      lowerName.endsWith('.jpeg') ||
+      lowerName.endsWith('.webp');
+    if (isImage) {
+      const base64 = await FileSystem.readAsStringAsync(item.uri, {
+        encoding: FileSystem.EncodingType.Base64,
+      }).catch(() => '');
+      if (base64) {
+        const mimeType = lowerName.endsWith('.png') ? 'image/png' : 'image/jpeg';
+        setPendingImage({ name: item.name, base64, mimeType });
+        setAttachedNotice(`Vision Ready: ${item.name}`);
+      } else {
+        setAttachedNotice(`Attached image: ${item.name}`);
+      }
+    } else if (item.type === 'document') {
       const raw = await FileSystem.readAsStringAsync(item.uri).catch(() => '');
       if (raw.length > 0) {
         const count = await indexDocumentText(item.name, raw);
@@ -117,7 +136,6 @@ export const VortexChatScreen: React.FC<Props> = ({
     }
     setTimeout(() => setAttachedNotice(null), 3500);
   };
-  const [attachedNotice, setAttachedNotice] = useState<string | null>(null);
 
   const flatListRef = useRef<FlatList<ChatMessage>>(null);
   const liveSessionRef = useRef<VortexGeminiLiveSession | null>(null);
@@ -134,11 +152,35 @@ export const VortexChatScreen: React.FC<Props> = ({
   const handleAttachDocument = async () => {
     try {
       const picked = await DocumentPicker.getDocumentAsync({
-        type: ['text/*', 'application/json', 'application/pdf'],
+        type: ['text/*', 'application/json', 'application/pdf', 'image/*'],
         copyToCacheDirectory: true,
       });
       if (picked.canceled || !picked.assets?.[0]) return;
       const asset = picked.assets[0];
+      const lowerName = asset.name.toLowerCase();
+      const isImage =
+        Boolean(asset.mimeType && asset.mimeType.startsWith('image/')) ||
+        lowerName.endsWith('.png') ||
+        lowerName.endsWith('.jpg') ||
+        lowerName.endsWith('.jpeg') ||
+        lowerName.endsWith('.webp');
+      if (isImage) {
+        const base64 = await FileSystem.readAsStringAsync(asset.uri, {
+          encoding: FileSystem.EncodingType.Base64,
+        }).catch(() => '');
+        if (base64) {
+          const mimeType =
+            asset.mimeType && asset.mimeType.startsWith('image/')
+              ? asset.mimeType
+              : lowerName.endsWith('.png')
+              ? 'image/png'
+              : 'image/jpeg';
+          setPendingImage({ name: asset.name, base64, mimeType });
+          setAttachedNotice(`Vision Ready: ${asset.name}`);
+          setTimeout(() => setAttachedNotice(null), 3500);
+        }
+        return;
+      }
       const raw = await FileSystem.readAsStringAsync(asset.uri).catch(() => '');
       if (raw.length > 0) {
         const count = await indexDocumentText(asset.name, raw);
@@ -280,9 +322,15 @@ export const VortexChatScreen: React.FC<Props> = ({
         text: m.content,
       }));
 
+      const imageAttach = pendingImage
+        ? [{ base64: pendingImage.base64, mimeType: pendingImage.mimeType }]
+        : undefined;
+      if (pendingImage) setPendingImage(null);
+
       const result = await generateVortexStream({
         messages: historyPayload,
         preferOffline: offlineMode,
+        inlineImages: imageAttach,
         systemInstruction: `You are VORTEX, an autonomous Android AI assistant. Answer directly with clean formatting and zero code comments.${ragContext}`,
         onToken: (acc, modelTag) => {
           setMessages((prev) =>

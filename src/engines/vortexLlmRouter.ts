@@ -8,8 +8,14 @@ export interface LlmMessage {
   text: string;
 }
 
+export interface InlineImageInput {
+  base64: string;
+  mimeType: string;
+}
+
 export interface StreamOptions {
   messages: LlmMessage[];
+  inlineImages?: InlineImageInput[];
   systemInstruction?: string;
   preferOffline?: boolean;
   stripCodeComments?: boolean;
@@ -97,9 +103,10 @@ export async function saveGeminiApiKeys(keys: string[]): Promise<void> {
   await SecureStore.setItemAsync(GEMINI_KEYS_STORAGE, JSON.stringify(cleaned));
 }
 
-export function getActiveBucketStats(): { activeKeys: number; disabledModelsCount: number; cooldownsCount: number } {
+export async function getActiveBucketStats(): Promise<{ activeKeys: number; disabledModelsCount: number; cooldownsCount: number }> {
+  const keys = await getGeminiApiKeys();
   return {
-    activeKeys: 0,
+    activeKeys: keys.length,
     disabledModelsCount: disabledModels.size,
     cooldownsCount: modelCooldowns.size,
   };
@@ -144,6 +151,7 @@ function streamGeminiSseSingleAttempt(
   modelId: string,
   messages: LlmMessage[],
   systemInstruction: string | undefined,
+  inlineImages: InlineImageInput[] | undefined,
   onChunk: (deltaText: string) => void
 ): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -210,13 +218,19 @@ function streamGeminiSseSingleAttempt(
       reject(new Error('NETWORK_ERROR'));
     };
 
-    const contents = messages
-      .filter((m) => m.role !== 'system')
-      .slice(-14)
-      .map((m) => ({
+    const filtered = messages.filter((m) => m.role !== 'system').slice(-14);
+    const contents = filtered.map((m, idx) => {
+      const parts: Array<Record<string, any>> = [{ text: m.text }];
+      if (idx === filtered.length - 1 && m.role === 'user' && inlineImages?.length) {
+        for (const img of inlineImages) {
+          parts.push({ inlineData: { mimeType: img.mimeType, data: img.base64 } });
+        }
+      }
+      return {
         role: m.role === 'user' ? 'user' : 'model',
-        parts: [{ text: m.text }],
-      }));
+        parts,
+      };
+    });
 
     const body: Record<string, any> = {
       contents,
@@ -312,12 +326,7 @@ export async function generateVortexStream(options: StreamOptions): Promise<{ te
         let lastEmitAt = 0;
 
         try {
-          const result = await streamGeminiSseSingleAttempt(
-            key,
-            modelId,
-            options.messages,
-            options.systemInstruction,
-            (delta) => {
+          const result = await streamGeminiSseSingleAttempt(key, modelId, options.messages, options.systemInstruction, options.inlineImages, (delta) => {
               rawAccumulated += delta;
               const now = Date.now();
               if (now - lastEmitAt >= 45) {

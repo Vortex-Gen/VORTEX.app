@@ -265,7 +265,7 @@ export const VortexAiStudioScreen: React.FC = () => {
     if (sourceUri) {
       setBusyLabel('Applying non-destructive geometry...');
       try {
-        const rendered = await renderNonDestructivePipeline(sourceUri, next, 'png', 0.96);
+        const rendered = await renderNonDestructivePipeline(sourceUri, next, 'png', 0.96, false);
         setWorkingUri(rendered.uri);
         await refreshDiagnostics(rendered.uri);
       } finally {

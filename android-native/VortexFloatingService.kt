@@ -116,6 +116,9 @@ class VortexFloatingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         isStealthMode = intent?.getBooleanExtra("stealthMode", false) ?: isStealthMode
+        if (orbView == null && VortexMiuiGuardian.canDrawOverlays(this)) {
+            setupOrbView()
+        }
         orbView?.alpha = if (isStealthMode) 0.20f else 0.40f
         
         when (intent?.action) {
@@ -172,7 +175,7 @@ class VortexFloatingService : Service() {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupOrbView() {
-        if (orbView != null) return
+        if (orbView != null || !VortexMiuiGuardian.canDrawOverlays(this)) return
         val size = dp(48)
         val capsule = object : View(this) {
             private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -257,9 +260,13 @@ class VortexFloatingService : Service() {
             }
         }
 
-        orbParams = params
-        orbView = capsule
-        windowManager.addView(capsule, params)
+        try {
+            orbParams = params
+            orbView = capsule
+            windowManager.addView(capsule, params)
+        } catch (_: Exception) {
+            orbView = null
+        }
     }
 
     private fun setupBottomSheetView() {
@@ -433,14 +440,17 @@ class VortexFloatingService : Service() {
     }
 
     private fun expandToBottomSheet(initialState: String) {
+        if (!VortexMiuiGuardian.canDrawOverlays(this)) return
         val sheet = sheetContainer ?: return
         val params = sheetParams ?: return
         statusBadgeView?.text = initialState.uppercase()
         if (!isSheetVisible) {
-            orbView?.visibility = View.GONE
-            windowManager.addView(sheet, params)
-            isSheetVisible = true
-            startWaveAnimation()
+            try {
+                orbView?.visibility = View.GONE
+                windowManager.addView(sheet, params)
+                isSheetVisible = true
+                startWaveAnimation()
+            } catch (_: Exception) {}
         }
     }
 

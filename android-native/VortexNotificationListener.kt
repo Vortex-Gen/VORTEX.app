@@ -111,6 +111,10 @@ class VortexNotificationListener : NotificationListenerService() {
 
             if (title.isEmpty() && text.isEmpty()) return
 
+            val otpRegex = Regex("(?i)(?:otp|code|pin|verification|password)[^0-9]{0,20}(\\d{4,8})|(\\d{4,8})[^0-9]{0,20}(?:otp|code|verification)")
+            val otpMatch = otpRegex.find("$title $text")
+            val extractedOtp = otpMatch?.groups?.get(1)?.value ?: otpMatch?.groups?.get(2)?.value ?: ""
+
             executor.submit {
                 try {
                     val payloadMap = Arguments.createMap().apply {
@@ -118,7 +122,7 @@ class VortexNotificationListener : NotificationListenerService() {
                         putString("packageName", packageName)
                         putString("title", title)
                         putString("body", text)
-                        putString("otp", "")
+                        putString("otp", extractedOtp)
                         putBoolean("canDirectReply", canReply)
                         putDouble("timestamp", postTime.toDouble())
                     }
@@ -255,14 +259,15 @@ class VortexNotificationListener : NotificationListenerService() {
             val sanitizedKey = key.replace(Regex("[^a-zA-Z0-9_-]"), "_")
             val queueFile = File(queueDir, "queue_${System.currentTimeMillis()}_$sanitizedKey.json")
 
+            val bodyText = payload.getString("body") ?: payload.getString("text") ?: ""
             val jsonObject = JSONObject().apply {
                 put("type", payload.getString("type") ?: "unknown")
                 put("key", payload.getString("key") ?: "")
                 put("packageName", payload.getString("packageName") ?: "")
                 put("title", payload.getString("title") ?: "")
-                put("text", payload.getString("text") ?: "")
+                put("text", bodyText)
                 put("subText", payload.getString("subText") ?: "")
-                put("canReply", payload.getBoolean("canDirectReply"))
+                put("canReply", if (payload.hasKey("canDirectReply")) payload.getBoolean("canDirectReply") else false)
                 put("timestamp", System.currentTimeMillis())
             }
 
@@ -352,14 +357,13 @@ class VortexNotificationListener : NotificationListenerService() {
             val usedMem = runtime.totalMemory() - runtime.freeMemory()
             val maxMem = runtime.maxMemory()
             val usageRatio = usedMem.toDouble() / maxMem.toDouble()
-            if (usageRatio > 0.85) {
-                memoryPressureFlag.set(true)
-                return true
-            }
+            val constrained = usageRatio > 0.85
+            memoryPressureFlag.set(constrained)
+            return constrained
         } catch (e: Exception) {
             Log.e(TAG, "Error checking memory constraints", e)
         }
-        return memoryPressureFlag.get()
+        return false
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
