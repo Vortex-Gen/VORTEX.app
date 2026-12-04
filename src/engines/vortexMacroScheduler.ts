@@ -95,13 +95,27 @@ class VortexMacroScheduler {
       })
     );
 
-    this.subscriptions.push(DeviceEventEmitter.addListener('VORTEX_USER_STEP_RECORDED', (_event) => {
-      const store = useVortexStore.getState() as any; 
+    this.subscriptions.push(DeviceEventEmitter.addListener('VORTEX_USER_STEP_RECORDED', (event) => {
+      const store = useVortexStore.getState() as any;
       if (!store.isRecordingWorkflow) return;
+      let parsedStep: any = event || {};
+      if (typeof event?.stepJson === 'string') {
+        try {
+          parsedStep = JSON.parse(event.stepJson);
+        } catch {}
+      }
+      const rawAction = String(parsedStep?.action || '').toUpperCase();
       if (typeof store.addRecordedStep === 'function') {
-        store.addRecordedStep({ id: 'u_' + Date.now() + '_' + ((store.recordedDraftSteps || []).length + 1), action: _event?.action === 'inject_text' ? 'inject_text' : 'tap' });
+        store.addRecordedStep({
+          id: 'u_' + Date.now() + '_' + ((store.recordedDraftSteps || []).length + 1),
+          action: rawAction === 'TYPE' || rawAction === 'INJECT_TEXT' ? 'inject_text' : 'tap',
+          x: typeof parsedStep?.normX === 'number' ? parsedStep.normX : undefined,
+          y: typeof parsedStep?.normY === 'number' ? parsedStep.normY : undefined,
+          text: typeof parsedStep?.typedText === 'string' ? parsedStep.typedText : undefined,
+        });
       }
     }));
+    
     this.subscriptions.push(
       DeviceEventEmitter.addListener('VORTEX_SYSTEM_ASSIST_TRIGGERED', (event) => {
         void this.handleSystemAssistTrigger(event);
@@ -218,7 +232,7 @@ class VortexMacroScheduler {
     let commandText = '';
     let label = macro?.name || 'Scheduled VORTEX Routine';
     try {
-      const parsed = JSON.parse(String(event?.actionPayload || '{}'));
+      const parsed = JSON.parse(String(event?.actionPayload || event?.payload || '{}'));
       commandText = parsed.command || macro?.trigger || '';
       label = parsed.label || label;
     } catch (_e) {
@@ -299,7 +313,7 @@ class VortexMacroScheduler {
     if (action === 'QUICK_INJECT') {
       const res = await vortexGhostAgent.scanAndInjectScreen();
       this.postSystemBubbleToActiveChat(res.replyText);
-      void VortexBridge?.showFloatingHudCard?.('VORTEX Quick Inject', res.replyText.slice(0, 380));
+      void VortexBridge?.showFloatingHudCard?.(`VORTEX Quick Inject\n${res.replyText.slice(0, 380)}`);
       if (res.spokenText && store.wakewordEnabled && typeof vortexVoiceWakeword.initializeWakeword === 'function') {
         await vortexVoiceWakeword.initializeWakeword();
       }
@@ -311,7 +325,7 @@ class VortexMacroScheduler {
         'Analyze what is currently visible on my screen and summarize or solve any visible error/question concisely.'
       );
       this.postSystemBubbleToActiveChat(res.replyText);
-      void VortexBridge?.showFloatingHudCard?.('VORTEX Screen Scan', res.replyText.slice(0, 380));
+      void VortexBridge?.showFloatingHudCard?.(`VORTEX Screen Scan\n${res.replyText.slice(0, 380)}`);
       if (res.spokenText && store.wakewordEnabled && typeof vortexVoiceWakeword.initializeWakeword === 'function') {
         await vortexVoiceWakeword.initializeWakeword();
       }
@@ -328,7 +342,7 @@ class VortexMacroScheduler {
     );
     const store = useVortexStore.getState() as any;
     if (store.orbEnabled) {
-      void VortexBridge?.showFloatingHudCard?.('Clipboard Error Radar', preview.slice(0, 220));
+      void VortexBridge?.showFloatingHudCard?.(`Clipboard Error Radar\n${preview.slice(0, 220)}`);
     }
   }
 
@@ -369,7 +383,7 @@ class VortexMacroScheduler {
     if (otp) {
       this.postSystemBubbleToActiveChat(`OTP Captured (${sender}): **${otp}**`);
       if (store.orbEnabled) {
-        void VortexBridge?.showFloatingHudCard?.(`OTP: ${otp}`, `Captured from ${sender}`);
+        void VortexBridge?.showFloatingHudCard?.(`OTP: ${otp} (from ${sender})`);
       }
     }
   }
