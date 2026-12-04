@@ -265,6 +265,8 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
             "wifi" -> Settings.ACTION_WIFI_SETTINGS
             "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
             "display" -> Settings.ACTION_DISPLAY_SETTINGS
+            "sound" -> Settings.ACTION_SOUND_SETTINGS
+            "location" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
             "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
             else -> Settings.ACTION_SETTINGS
         }
@@ -586,12 +588,12 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun installApkUpdate(apkPath: String, promise: Promise) {
         try {
-            val apkFile = File(apkPath)
+            val cleanPath = if (apkPath.startsWith("file://")) apkPath.removePrefix("file://") else apkPath
+            val apkFile = File(cleanPath)
             if (!apkFile.exists()) {
-                promise.reject("INSTALL_ERR", "APK file not found at path: $apkPath")
+                promise.reject("INSTALL_ERR", "APK file not found at path: $cleanPath")
                 return
             }
-
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 if (!reactContext.packageManager.canRequestPackageInstalls()) {
                     val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
