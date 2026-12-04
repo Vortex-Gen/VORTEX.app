@@ -680,11 +680,65 @@ export async function renderNonDestructivePipeline(
     format: saveFormat,
   });
 
-  const fileInfo = await FileSystem.getInfoAsync(rendered.uri);
+  let finalUri = rendered.uri;
+  try {
+    const skData = await Skia.Data.fromURI(rendered.uri);
+    const skImg = Skia.Image.MakeImageFromEncoded(skData);
+    const surface = skImg ? Skia.Surface.MakeOffscreen(rendered.width, rendered.height) : null;
+    if (skImg && surface) {
+      const canvas = surface.getCanvas();
+      if (state.backdropColor && state.backdropColor !== 'TRANSPARENT') {
+        const bgPaint = Skia.Paint();
+        bgPaint.setColor(Skia.Color(state.backdropColor));
+        canvas.drawRect(Skia.XYWHRect(0, 0, rendered.width, rendered.height), bgPaint);
+      }
+
+      const gradePaint = Skia.Paint();
+      const matrix = buildColorMatrix20(state);
+      gradePaint.setColorFilter(Skia.ColorFilter.MakeMatrix(matrix));
+      canvas.drawImageRect(
+        skImg,
+        Skia.XYWHRect(0, 0, skImg.width(), skImg.height()),
+        Skia.XYWHRect(0, 0, rendered.width, rendered.height),
+        gradePaint
+      );
+
+      if (state.vignette > 0.02) {
+        const vigPaint = Skia.Paint();
+        vigPaint.setStyle(1);
+        vigPaint.setStrokeWidth(Math.round(state.vignette * Math.min(rendered.width, rendered.height) * 0.14));
+        vigPaint.setColor(Skia.Color('#000000'));
+        vigPaint.setAlphaf(Math.min(0.85, state.vignette));
+        canvas.drawRect(Skia.XYWHRect(0, 0, rendered.width, rendered.height), vigPaint);
+      }
+
+      const snap = surface.makeImageSnapshot();
+      const skFmt =
+        outputFormat === 'png'
+          ? ImageFormat.PNG
+          : outputFormat === 'webp'
+          ? ImageFormat.WEBP
+          : ImageFormat.JPEG;
+      const encoded = snap.encodeToBytes(skFmt, Math.round(quality * 100));
+      const rawBytes =
+        encoded instanceof Uint8Array
+          ? encoded
+          : new Uint8Array((encoded as any).buffer, (encoded as any).byteOffset || 0, (encoded as any).byteLength);
+      const ext = outputFormat === 'png' ? 'png' : outputFormat === 'webp' ? 'webp' : 'jpg';
+      const outDir = `${FileSystem.documentDirectory}Vortex/studio/rendered/`;
+      await FileSystem.makeDirectoryAsync(outDir, { intermediates: true }).catch(() => {});
+      finalUri = `${outDir}render_${Date.now()}.${ext}`;
+      await FileSystem.writeAsStringAsync(finalUri, uint8ToBase64(rawBytes), {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+    }
+  } catch {}
+
+  const fileInfo = await FileSystem.getInfoAsync(finalUri);
   const bytes = fileInfo.exists && !fileInfo.isDirectory ? fileInfo.size || 0 : 0;
 
   return {
-    uri: rendered.uri,
+    uri: finalUri,
     width: rendered.width,
     height: rendered.height,
     sizeKb: Number((bytes / 1024).toFixed(1)),
