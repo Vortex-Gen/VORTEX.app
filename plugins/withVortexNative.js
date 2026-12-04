@@ -294,7 +294,7 @@ const withVortexNativeSync = (config) => {
     android:sessionService=".VortexVoiceSessionService"
     android:recognitionService=".VortexVoiceInteractionService"
     android:supportsAssist="true"
-    android:supportsLaunchFromKeyguard="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="true"
     android:supportsLocalInteraction="true" />
 `;
       fs.writeFileSync(path.join(xmlDir, 'vortex_voice_interaction_config.xml'), voiceXml, 'utf8');
