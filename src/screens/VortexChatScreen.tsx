@@ -1,6 +1,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
-import { Mic, Paperclip, Radio, Send, Volume2, VolumeX } from 'lucide-react-native';
+import { Mic, Plus, Radio, Send, Volume2, VolumeX } from 'lucide-react-native';
+import { VortexPlusActionSheet } from '../components/VortexPlusActionSheet';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlatList,
@@ -97,6 +98,25 @@ export const VortexChatScreen: React.FC<Props> = ({
   const [isStreaming, setIsStreaming] = useState(false);
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(false);
   const [liveState, setLiveState] = useState<'OFF' | 'CONNECTING' | 'LIVE'>('OFF');
+  const [attachedNotice, setAttachedNotice] = useState<string | null>(null);
+  const [plusSheetOpen, setPlusSheetOpen] = useState(false);
+  const [offlineMode, setOfflineMode] = useState(false);
+
+  const handleAttachmentPicked = async (item: { name: string; uri: string; type: string }) => {
+    if (item.type === 'document') {
+      const raw = await FileSystem.readAsStringAsync(item.uri).catch(() => '');
+      if (raw.length > 0) {
+        const count = await indexDocumentText(item.name, raw);
+        setAttachedNotice(`Indexed ${item.name} (${count} chunks)`);
+      } else {
+        setAttachedNotice(`Attached document: ${item.name}`);
+      }
+    } else {
+      setAttachedNotice(`Attached ${item.type}: ${item.name}`);
+      setInputText((prev) => (prev ? `${prev}\n[Attached ${item.type}: ${item.name}]` : `Analyze ${item.name}`));
+    }
+    setTimeout(() => setAttachedNotice(null), 3500);
+  };
   const [attachedNotice, setAttachedNotice] = useState<string | null>(null);
 
   const flatListRef = useRef<FlatList<ChatMessage>>(null);
@@ -262,6 +282,7 @@ export const VortexChatScreen: React.FC<Props> = ({
 
       const result = await generateVortexStream({
         messages: historyPayload,
+        preferOffline: offlineMode,
         systemInstruction: `You are VORTEX, an autonomous Android AI assistant. Answer directly with clean formatting and zero code comments.${ragContext}`,
         onToken: (acc, modelTag) => {
           setMessages((prev) =>
@@ -335,8 +356,8 @@ export const VortexChatScreen: React.FC<Props> = ({
       ) : null}
 
       <View style={styles.composerBar}>
-        <Pressable onPress={handleAttachDocument} style={styles.toolBtn}>
-          <Paperclip size={18} color="#94A3B8" />
+        <Pressable onPress={() => setPlusSheetOpen(true)} style={styles.toolBtn}>
+          <Plus size={20} color={offlineMode ? '#FBBF24' : '#38BDF8'} />
         </Pressable>
 
         <Pressable
