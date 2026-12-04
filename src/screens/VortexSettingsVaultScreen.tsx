@@ -1,5 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
-import { CheckCircle2, Cpu, Download, Key, RefreshCw, Shield, Volume2 } from 'lucide-react-native';
+import { CheckCircle2, Cpu, Download, Key, RefreshCw, Shield, Sparkles, Volume2, X } from 'lucide-react-native';
+import { Modal } from 'react-native';
+import { VortexSelfEvolveSheet } from '../components/VortexSelfEvolveSheet';
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   NativeModules,
@@ -39,7 +41,8 @@ export const VortexSettingsVaultScreen: React.FC = () => {
   const [backupPass, setBackupPass] = useState('vortex-sdaifny-2026');
   const [assets, setAssets] = useState<VortexAssetManifest | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
-
+  const [evolveOpen, setEvolveOpen] = useState(false);
+  
   const loadedFontFamilies = useVortexStore((s) => s.loadedFontFamilies);
   const setLoadedFontFamilies = useVortexStore((s) => s.setLoadedFontFamilies);
 
@@ -244,7 +247,14 @@ export const VortexSettingsVaultScreen: React.FC = () => {
           >
             <Text style={styles.secondaryBtnText}>Accessibility</Text>
           </Pressable>
+          <Pressable
+            onPress={() => NativeModules.VortexBridge?.openSystemSettingsScreen?.('notifications')}
+            style={styles.secondaryBtn}
+          >
+            <Text style={styles.secondaryBtnText}>Notif Read</Text>
+          </Pressable>
         </View>
+        
         <View style={styles.row}>
           <Pressable
             onPress={async () => {
@@ -293,6 +303,25 @@ export const VortexSettingsVaultScreen: React.FC = () => {
             <CheckCircle2 size={15} color="#A78BFA" />
             <Text style={[styles.secondaryBtnText, { color: '#A78BFA' }]}>Sync PC LAN</Text>
           </Pressable>
+          <Pressable onPress={() => setEvolveOpen(true)} style={styles.primaryBtn}>
+        <Sparkles size={16} color="#000000" />
+        <Text style={styles.primaryBtnText}>Open Self-Evolve, Live Tools & APK OTA</Text>
+      </Pressable>
+
+      <Modal visible={evolveOpen} animationType="slide" transparent>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.88)', justifyContent: 'flex-end' }}>
+          <View style={{ height: '86%', backgroundColor: '#05070B', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16 }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <Text style={{ color: '#38BDF8', fontSize: 13, fontWeight: '800' }}>VORTEX SELF-EVOLVE & OTA</Text>
+              <Pressable onPress={() => setEvolveOpen(false)}>
+                <X size={20} color="#F8FAFC" />
+              </Pressable>
+            </View>
+            <VortexSelfEvolveSheet onClose={() => setEvolveOpen(false)} />
+          </View>
+        </View>
+      </Modal>
+          
         </View>
       </View>
     </ScrollView>
