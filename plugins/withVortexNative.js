@@ -351,7 +351,10 @@ const withVortexMainApp = (config) => {
         );
       }
       if (!src.includes("import com.vortex.app.VortexBridgePackage")) {
-        src = "import com.vortex.app.VortexBridgePackage\n" + src;
+        src = src.replace(
+          /^(package\s+[\w.]+)/m,
+          "$1\n\nimport com.vortex.app.VortexBridgePackage"
+        );
       }
     }
     cfg.modResults.contents = src;
