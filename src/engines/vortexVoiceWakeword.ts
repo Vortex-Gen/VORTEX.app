@@ -225,16 +225,18 @@ export async function startNativeWakewordDaemon(
   });
 
   const assets = await scanVortexAssets();
-  const engineModule = NativeModules.VortexVoiceEngine || NativeModules.VortexBridge;
+  const engineModule = NativeModules.VortexBridge?.startVoiceEngine
+    ? NativeModules.VortexBridge
+    : NativeModules.VortexVoiceEngine;
   if (engineModule?.startVoiceEngine) {
-    return engineModule.startVoiceEngine({
+    return Boolean(await engineModule.startVoiceEngine({
       wakewordDir: assets.wakewordDir,
       sttDir: assets.sttDir,
       ttsDir: assets.ttsDir,
       wakewordFiles: assets.wakewordFiles,
       sttFiles: assets.sttFiles,
       ttsFiles: assets.ttsFiles,
-    });
+    })); )
   } else if (engineModule?.startVoiceLoop) {
     engineModule.startVoiceLoop(assets.wakewordDir, assets.sttDir);
     return true;
