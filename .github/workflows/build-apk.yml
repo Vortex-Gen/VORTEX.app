@@ -37,6 +37,33 @@ jobs:
       - name: TypeScript Check
         run: npx tsc --noEmit
 
+      - name: Resolve ONNX Runtime Android Version
+        run: |
+          ORT_VER=$(node -e '
+            (async () => {
+              try {
+                const res = await fetch("https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/maven-metadata.xml");
+                const xml = await res.text();
+                const versions = [...xml.matchAll(/<version>([^<]+)<\/version>/g)].map(m => m[1]);
+                if (versions.includes("1.24.3")) {
+                  console.log("1.24.3");
+                  return;
+                }
+                const match24 = versions.filter(v => v.startsWith("1.24.") && !v.includes("-")).pop();
+                if (match24) {
+                  console.log(match24);
+                  return;
+                }
+                const relMatch = xml.match(/<release>([^<]+)<\/release>/);
+                console.log(relMatch ? relMatch[1] : "1.20.0");
+              } catch {
+                console.log("1.24.3");
+              }
+            })();
+          ')
+          echo "ORT_ANDROID_VERSION=$ORT_VER" >> $GITHUB_ENV
+          echo "Resolved ORT_ANDROID_VERSION=$ORT_VER"
+
       - name: Run Expo Android Prebuild
         run: npx expo prebuild --platform android --clean
 
