@@ -402,6 +402,13 @@ export const VortexChatScreen: React.FC<Props> = ({
           <Send size={17} color="#000000" />
         </Pressable>
       </View>
+    <VortexPlusActionSheet
+        visible={plusSheetOpen}
+        offlineMode={offlineMode}
+        onToggleOffline={() => setOfflineMode((v) => !v)}
+        onClose={() => setPlusSheetOpen(false)}
+        onAttachmentPicked={handleAttachmentPicked}
+      />
     </KeyboardAvoidingView>
   );
 };
