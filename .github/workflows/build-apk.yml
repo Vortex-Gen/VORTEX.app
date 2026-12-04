@@ -54,7 +54,7 @@ jobs:
                 });
                 const releases = await res.json();
                 for (const rel of (Array.isArray(releases) ? releases : [])) {
-                  const asset = (rel.assets || []).find(a => a.name && a.name.endsWith(".aar"));
+                  const asset = (rel.assets || []).find(a => a.name && a.name.endsWith(".aar") && !a.name.includes("rknn") && !a.name.includes("qnn")) || (rel.assets || []).find(a => a.name && a.name.endsWith(".aar"));
                   if (asset && asset.browser_download_url) {
                     console.log(asset.browser_download_url);
                     return;
