@@ -6,7 +6,35 @@ const {
   withGradleProperties,
   withDangerousMod,
   withMainApplication,
+  withProjectBuildGradle,
 } = require('@expo/config-plugins');
+
+const ORT_ANDROID_VERSION = process.env.ORT_ANDROID_VERSION || '1.24.3';
+
+const withVortexProjectGradle = (config) => {
+  return withProjectBuildGradle(config, (cfg) => {
+    let contents = cfg.modResults.contents;
+    if (!contents.includes('onnxruntimeVersion')) {
+      contents = contents.replace(
+        /buildscript\s*\{/,
+        `buildscript {\n    ext {\n        ortVersion = "${ORT_ANDROID_VERSION}"\n        onnxruntimeVersion = "${ORT_ANDROID_VERSION}"\n    }`
+      );
+    }
+    if (!contents.includes('com.microsoft.onnxruntime:onnxruntime-android:')) {
+      contents += `
+allprojects {
+    configurations.all {
+        resolutionStrategy {
+            force "com.microsoft.onnxruntime:onnxruntime-android:${ORT_ANDROID_VERSION}"
+        }
+    }
+}
+`;
+    }
+    cfg.modResults.contents = contents;
+    return cfg;
+  });
+};
 
 const withVortexGradle = (config) => {
   config = withGradleProperties(config, (cfg) => {
@@ -362,11 +390,31 @@ const withVortexMainApp = (config) => {
   });
 };
 
+const withOnnxRuntimePatch = (config) => {
+  return withDangerousMod(config, [
+    'android',
+    async (cfg) => {
+      const root = cfg.modRequest.projectRoot;
+      const gradlePath = path.join(root, 'node_modules', 'onnxruntime-react-native', 'android', 'build.gradle');
+      if (fs.existsSync(gradlePath)) {
+        let content = fs.readFileSync(gradlePath, 'utf8');
+        content = content
+          .replace(/(['"])latest\.integration\1/g, `"${ORT_ANDROID_VERSION}"`)
+          .replace(/com\.microsoft\.onnxruntime:onnxruntime-android:\+/g, `com.microsoft.onnxruntime:onnxruntime-android:${ORT_ANDROID_VERSION}`);
+        fs.writeFileSync(gradlePath, content, 'utf8');
+      }
+      return cfg;
+    },
+  ]);
+};
+
 module.exports = (config) => {
   config = withVortexMainApp(config);
+  config = withVortexProjectGradle(config);
   config = withVortexGradle(config);
   config = withVortexManifest(config);
   config = withVortexNativeSync(config);
   config = withReactNativeVoicePatch(config);
+  config = withOnnxRuntimePatch(config);
   return config;
 };
