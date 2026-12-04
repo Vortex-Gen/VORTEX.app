@@ -42,7 +42,7 @@ class VortexVoiceSessionService : Service() {
         val wakewordDir = intent?.getStringExtra("wakewordDir") ?: "/storage/emulated/0/Vortex/model/wakeword"
         val sttDir = intent?.getStringExtra("sttDir") ?: "/storage/emulated/0/Vortex/model/stt"
         val reactApp = application as? ReactApplication
-        val ctx = reactApp?.reactNativeHost?.reactInstanceManager?.currentReactContext
+        val ctx = reactApp?.reactNativeHost?.reactInstanceManager?.currentReactContext as? com.facebook.react.bridge.ReactApplicationContext
         if (ctx != null) {
             VortexVoiceEngine.startZeroBeepLoop(ctx, wakewordDir, sttDir)
         }
