@@ -119,7 +119,8 @@ class VortexFloatingService : Service() {
         orbView?.alpha = if (isStealthMode) 0.20f else 0.40f
         
         when (intent?.action) {
-            ACTION_OPEN_SHEET -> expandToBottomSheet("Listening...")
+            ACTION_OPEN_SHEET,
+            "com.vortex.app.ACTION_ACTIVATE_ASSISTANT" -> expandToBottomSheet("Listening...")
             ACTION_SHOW_HUD_RESULT -> {
                 val text = intent.getStringExtra("resultText") ?: ""
                 expandToBottomSheet("RESULT")
@@ -568,6 +569,8 @@ class VortexFloatingService : Service() {
             } catch (_: Exception) {
             }
         }
+        statusBadgeView = null
+        streamBodyView = null
         activeInstance = null
         super.onDestroy()
     }
