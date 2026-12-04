@@ -45,15 +45,17 @@ export async function importEncryptedBrainBackup(
 
   const db = await getVortexDb();
   for (const t of parsed.threads || []) {
+    const now = Date.now();
     await db.runAsync(
-      'INSERT OR REPLACE INTO threads (id, title, pinned, updatedAt) VALUES (?, ?, ?, ?)',
-      [t.id, t.title, t.pinned || 0, t.updatedAt || Date.now()]
+      'INSERT OR REPLACE INTO threads (id, title, pinned, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)',
+      [t.id, t.title, t.pinned || 0, t.createdAt || t.updatedAt || now, t.updatedAt || now]
     );
   }
   for (const m of parsed.messages || []) {
+    const ts = m.timestamp || m.createdAt || Date.now();
     await db.runAsync(
-      'INSERT OR REPLACE INTO messages (id, threadId, role, content, modelUsed, citationsJson, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [m.id, m.threadId, m.role, m.content, m.modelUsed || '', m.citationsJson || '[]', m.createdAt || Date.now()]
+      'INSERT OR REPLACE INTO messages (id, threadId, role, content, modelUsed, citationsJson, timestamp, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [m.id, m.threadId, m.role, m.content, m.modelUsed || '', m.citationsJson || '[]', ts, m.createdAt || ts]
     );
   }
   for (const p of parsed.projects || []) {
