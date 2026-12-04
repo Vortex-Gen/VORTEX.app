@@ -46,8 +46,34 @@ jobs:
       - name: Setup Sherpa ONNX Libs
         run: |
           mkdir -p android/app/libs
-          curl -L -o android/app/libs/sherpa-onnx.aar "https://repo1.maven.org/maven2/com/k2fsa/sherpa-onnx/sherpa-onnx-aar/1.10.0/sherpa-onnx-aar-1.10.0.aar" || true
-
+          AAR_URL=$(node -e '
+            (async () => {
+              try {
+                const res = await fetch("https://api.github.com/repos/k2-fsa/sherpa-onnx/releases?per_page=5", {
+                  headers: { "Accept": "application/vnd.github+json", "User-Agent": "VORTEX-CI" }
+                });
+                const releases = await res.json();
+                for (const rel of (Array.isArray(releases) ? releases : [])) {
+                  const asset = (rel.assets || []).find(a => a.name && a.name.endsWith(".aar"));
+                  if (asset && asset.browser_download_url) {
+                    console.log(asset.browser_download_url);
+                    return;
+                  }
+                }
+              } catch {}
+            })();
+          ')
+          if [ -n "$AAR_URL" ]; then
+            echo "Downloading Sherpa AAR: $AAR_URL"
+            curl -fSL -o android/app/libs/sherpa-onnx.aar "$AAR_URL" || rm -f android/app/libs/sherpa-onnx.aar
+          fi
+          if [ -f android/app/libs/sherpa-onnx.aar ]; then
+            if ! unzip -l android/app/libs/sherpa-onnx.aar | grep -q "AndroidManifest.xml"; then
+              echo "Invalid AAR downloaded, removing..."
+              rm -f android/app/libs/sherpa-onnx.aar
+            fi
+          fi
+          
       - name: Build Release APK
         working-directory: android
         run: ./gradlew assembleRelease --no-daemon --stacktrace
