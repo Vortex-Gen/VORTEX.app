@@ -70,6 +70,7 @@ export default function App() {
     (async () => {
       try {
         memoryGovernor.init();
+        await useVortexStore.getState().hydrateStateFromLocalStorage();
         await getVortexDb();
         await refreshThreads();
 
@@ -154,7 +155,9 @@ export default function App() {
       }
     );
 
-    const stopRadar = startClipboardErrorRadar(() => {});
+    const stopRadar = startClipboardErrorRadar((snippet) => {
+      DeviceEventEmitter.emit('VORTEX_CLIPBOARD_RADAR', { text: snippet });
+    });
 
     const ramTimer = setInterval(async () => {
       try {
