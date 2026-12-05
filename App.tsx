@@ -13,8 +13,8 @@ import {
 } from './src/engines/vortexAutomationWatchers';
 import { generateVortexStream } from './src/engines/vortexLlmRouter';
 import { memoryGovernor } from './src/engines/vortexMemoryGovernor';
-import { ChatThread, getVortexDb, listThreads, upsertThread } from './src/db/vortexSqliteRag';
-import { startNativeWakewordDaemon } from './src/engines/vortexVoiceWakeword';
+import { ChatThread, getVortexDb, listThreads, upsertThread, insertMessage } from './src/db/vortexSqliteRag';
+import { startNativeWakewordDaemon, speakVortexResponse } from './src/engines/vortexVoiceWakeword';
 import { useVortexStore } from './src/store/useVortexStore';
 import { vortexMacroScheduler } from './src/engines/vortexMacroScheduler';
 import { VortexAiStudioScreen } from './src/screens/VortexAiStudioScreen';
@@ -25,10 +25,42 @@ import { VortexSettingsVaultScreen } from './src/screens/VortexSettingsVaultScre
 
 const PROFILE_ORDER: ContextProfileMode[] = ['BALANCED', 'GAMING', 'STUDY', 'ULTRA_LIGHT_4GB'];
 
+async function persistOverlayExchange(userText: string, assistantText: string, modelUsed: string) {
+  const threadId = useVortexStore.getState().activeThreadId || 'default_main_thread';
+  const now = Date.now();
+  await insertMessage({
+    id: `ov_u_${now}`,
+    threadId,
+    role: 'user',
+    content: userText,
+    modelUsed: '',
+    citationsJson: '[]',
+    timestamp: now,
+    createdAt: now,
+    status: 'complete',
+  }).catch(() => {});
+  await insertMessage({
+    id: `ov_a_${now + 1}`,
+    threadId,
+    role: 'assistant',
+    content: assistantText,
+    modelUsed,
+    citationsJson: '[]',
+    timestamp: now + 1,
+    createdAt: now + 1,
+    status: 'complete',
+  }).catch(() => {});
+  DeviceEventEmitter.emit('VORTEX_THREAD_UPDATED', { threadId });
+}
+
+
 export default function App() {
   const [workspace, setWorkspace] = useState<WorkspaceId>('CHAT');
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string>('default_main_thread');
+  useEffect(() => {
+    useVortexStore.getState().setActiveThread?.(activeThreadId);
+  }, [activeThreadId]);
   useEffect(() => {
     useVortexStore.getState().setActiveThread?.(activeThreadId);
   }, [activeThreadId]);
@@ -108,6 +140,8 @@ export default function App() {
               },
             });
             NativeModules.VortexBridge?.updateAssistantOverlay?.(res.text, 'DONE');
+            await persistOverlayExchange(transcript, res.text, res.modelUsed);
+            speakVortexResponse(res.text).catch(() => {});
           }
         ).catch(() => {});
       } catch (e: any) {
@@ -157,6 +191,9 @@ export default function App() {
             },
           });
           NativeModules.VortexBridge?.updateAssistantOverlay?.(res.text, 'DONE');
+          const label = act === 'SUBMIT_QUERY' ? prompt : `[${act}]`;
+          await persistOverlayExchange(label, res.text, res.modelUsed);
+          speakVortexResponse(res.text).catch(() => {});
         }
       }
     );

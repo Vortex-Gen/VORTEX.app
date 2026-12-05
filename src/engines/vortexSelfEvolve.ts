@@ -735,6 +735,50 @@ Provide the corrected code patch in valid TS code without comments.`;
   const db = await getVortexDb();
   await db.runAsync(`UPDATE vortex_crash_blackbox SET patchStatus = 'VERIFIED', patchDiff = ? WHERE id = ?;`, [cleanPatch, crashId]);
 
+  const pat = ((await SecureStore.getItemAsync(GITHUB_PAT_KEY)) || '').trim();
+  if (pat) {
+    try {
+      const { repo, headers } = await getGithubContext(true);
+      const refResp = await fetch(`https://api.github.com/repos/${repo}/git/ref/heads/main`, { headers });
+      if (refResp.ok) {
+        const refJson = await refResp.json();
+        const sha = String(refJson?.object?.sha || '');
+        if (sha) {
+          const branch = `fix/crash-${crashId}-${Date.now()}`;
+          const branchResp = await fetch(`https://api.github.com/repos/${repo}/git/refs`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ ref: `refs/heads/${branch}`, sha }),
+          });
+          if (branchResp.ok) {
+            const putResp = await fetch(`https://api.github.com/repos/${repo}/contents/patches/crash_${crashId}.ts`, {
+              method: 'PUT',
+              headers,
+              body: JSON.stringify({
+                message: `fix(blackbox): verified crash patch #${crashId}`,
+                content: utf8ToBase64(cleanPatch),
+                branch,
+              }),
+            });
+            if (putResp.ok) {
+              await fetch(`https://api.github.com/repos/${repo}/pulls`, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                  title: `VORTEX Crash Fix #${crashId}: ${target.sourceModule || 'Runtime'}`,
+                  head: branch,
+                  base: 'main',
+                  body: `Automated verified patch for blackbox crash #${crashId}:\n\`${target.errorMessage}\``,
+                }),
+              });
+              onProgress(`Pushed verified patch to branch ${branch} & opened PR.`);
+            }
+          }
+        }
+      }
+    } catch {}
+  }
+
   onProgress('Patch verified and saved with rollback snapshot.');
   return cleanPatch;
 }

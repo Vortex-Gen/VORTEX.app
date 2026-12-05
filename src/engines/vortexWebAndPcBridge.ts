@@ -2,6 +2,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
+import * as SecureStore from 'expo-secure-store';
 import { NativeModules, Platform } from 'react-native';
 import {
   acknowledgePcSyncBatch,
@@ -342,28 +343,49 @@ class VortexWebAndPcBridge {
     return count;
   }
 
+  private async resolvePcBaseUrl(): Promise<string | null> {
+    try {
+      const saved = ((await SecureStore.getItemAsync('vortex_pc_host_v5')) || '').trim();
+      if (saved && /^https?:\/\//i.test(saved)) {
+        return saved.replace(/\/$/, '');
+      }
+    } catch {}
+    const store = useVortexStore.getState();
+    const pcConfig = (store.userPreferences as any).pcSync;
+    if (pcConfig?.host && pcConfig?.port) {
+      return `http://${pcConfig.host}:${pcConfig.port}`;
+    }
+    return null;
+  }
+
   public async probePcCompanion(): Promise<boolean> {
     const store = useVortexStore.getState();
-    const pcConfig = (store.userPreferences as any).pcSync || { host: '127.0.0.1', port: 19840 };
-    const { host, port } = pcConfig;
+    const baseUrl = await this.resolvePcBaseUrl();
+    const pending = await getPendingPcSyncCount();
+
+    if (!baseUrl) {
+      store.updateSystemHealth({
+        shizukuStatus: 'inactive',
+        activeProcessesCount: pending,
+      });
+      return false;
+    }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3200);
 
     try {
-      const res = await fetch(`http://${host}:${port}/vortex/health`, {
+      const res = await fetch(`${baseUrl}/vortex/health`, {
         method: 'GET',
         signal: controller.signal,
       });
       const online = res.ok;
-      const pending = await getPendingPcSyncCount();
       store.updateSystemHealth({
         shizukuStatus: online ? 'active' : 'inactive',
         activeProcessesCount: pending,
       });
       return online;
     } catch (_e) {
-      const pending = await getPendingPcSyncCount();
       store.updateSystemHealth({
         shizukuStatus: 'inactive',
         activeProcessesCount: pending,
@@ -376,9 +398,17 @@ class VortexWebAndPcBridge {
 
   public async syncOutboxToPc(): Promise<PcSyncExecutionReport> {
     const store = useVortexStore.getState();
-    const pcConfig = (store.userPreferences as any).pcSync || { host: '127.0.0.1', port: 19840 };
-    const { host, port } = pcConfig;
+    const baseUrl = await this.resolvePcBaseUrl();
     const batch = await peekPcSyncBatch(30);
+
+    if (!baseUrl) {
+      return {
+        connected: false,
+        pushedCount: 0,
+        remainingCount: batch.length,
+        message: 'Standalone Phone Mode active (PC host not configured).',
+      };
+    }
 
     if (batch.length === 0) {
       store.updateSystemHealth({ activeProcessesCount: 0 });
@@ -395,14 +425,13 @@ class VortexWebAndPcBridge {
       if (VortexBridge?.getSecureVaultItem) {
         token = (await VortexBridge.getSecureVaultItem('vortex_pc_sync_token')) || '';
       }
-    } catch (_e) {
-    }
+    } catch (_e) {}
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 6000);
 
     try {
-      const res = await fetch(`http://${host}:${port}/vortex/sync/delta`, {
+      const res = await fetch(`${baseUrl}/vortex/sync/delta`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -431,7 +460,7 @@ class VortexWebAndPcBridge {
         connected: true,
         pushedCount: batch.length,
         remainingCount: remaining,
-        message: `Synced ${batch.length} delta nodes to ${host}:${port}.`,
+        message: `Synced ${batch.length} delta nodes to ${baseUrl}.`,
       };
     } catch (_e) {
       const remaining = await getPendingPcSyncCount();
@@ -443,7 +472,7 @@ class VortexWebAndPcBridge {
         connected: false,
         pushedCount: 0,
         remainingCount: remaining,
-        message: `PC node (${host}:${port}) offline. ${remaining} deltas safely queued in SQLite.`,
+        message: `PC node (${baseUrl}) offline. ${remaining} deltas safely queued in SQLite.`,
       };
     } finally {
       clearTimeout(timer);
