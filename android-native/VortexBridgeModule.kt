@@ -398,7 +398,17 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
         try {
             VortexVoiceEngine.enterCommandCapture()
             promise.resolve(true)
+        }
+
+    @ReactMethod
+    fun setLiveStreamingMode(enabled: Boolean, promise: Promise) {
+        try {
+            VortexVoiceEngine.setLivePcmStreaming(reactContext, enabled)
+            promise.resolve(true)
         } catch (e: Exception) {
+            promise.reject("LIVE_STREAM_ERR", e.message, e)
+        }
+    } catch (e: Exception) {
             promise.reject("VOICE_CAPTURE_ERR", e.message, e)
         }
     }

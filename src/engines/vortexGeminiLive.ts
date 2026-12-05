@@ -27,18 +27,30 @@ export class VortexGeminiLiveSession {
     this.disconnect();
     this.callbacks.onStateChange('CONNECTING');
 
-    const apiKey = keys[0];
-    const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(apiKey)}`;
+    const liveModels = [
+      'models/gemini-2.5-flash-native-audio-preview-12-2025',
+      'models/gemini-2.0-flash-live-001',
+      'models/gemini-2.0-flash-exp',
+    ];
+    await this.connectWithFallback(keys[0], liveModels, 0, systemPrompt);
+  }
 
+  private async connectWithFallback(
+    apiKey: string,
+    models: string[],
+    modelIdx: number,
+    systemPrompt?: string
+  ): Promise<void> {
+    const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(apiKey)}`;
     const socket = new WebSocket(wsUrl);
     this.ws = socket;
+    let setupConfirmed = false;
 
     socket.onopen = () => {
       this.isConnected = true;
-      this.callbacks.onStateChange('LIVE');
       const setupPayload = {
         setup: {
-          model: 'models/gemini-2.0-flash-exp',
+          model: models[modelIdx],
           generationConfig: {
             responseModalities: ['AUDIO', 'TEXT'],
             speechConfig: {
@@ -59,6 +71,12 @@ export class VortexGeminiLiveSession {
         },
       };
       socket.send(JSON.stringify(setupPayload));
+      setTimeout(() => {
+        if (this.ws === socket && this.isConnected) {
+          setupConfirmed = true;
+          this.callbacks.onStateChange('LIVE');
+        }
+      }, 450);
     };
 
     socket.onmessage = (event) => {
@@ -90,6 +108,10 @@ export class VortexGeminiLiveSession {
 
     socket.onclose = () => {
       this.isConnected = false;
+      if (!setupConfirmed && modelIdx + 1 < models.length) {
+        void this.connectWithFallback(apiKey, models, modelIdx + 1, systemPrompt);
+        return;
+      }
       this.callbacks.onStateChange('DISCONNECTED');
     };
   }

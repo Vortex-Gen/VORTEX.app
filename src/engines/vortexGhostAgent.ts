@@ -466,6 +466,15 @@ class VortexGhostAgent {
       return { handled: true, replyText: `SMS sent to ${smsMatch[1]}.`, spokenText: 'SMS sent.', actionType: 'os_fast' };
     }
 
+    if (/\b(set alarm|schedule|alarm at|routine at|roz|daily at)\b/i.test(lower)) {
+      const { vortexMacroScheduler } = require('./vortexMacroScheduler');
+      const macro = await vortexMacroScheduler.createMacroFromNaturalPrompt(command);
+      if (macro) {
+        const msg = `Scheduled "${macro.name}" (${macro.trigger})`;
+        return { handled: true, replyText: msg, spokenText: msg, actionType: 'os_fast' };
+      }
+    }
+
     return null;
 
   }

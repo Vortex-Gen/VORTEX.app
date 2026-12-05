@@ -87,9 +87,13 @@ export interface ExtendedVortexState {
   orbStealthMode: boolean;
   wakewordEnabled: boolean;
   updateOrbSettings: (enabled: boolean, stealthMode: boolean) => void;
+  deleteMacro: (id: string) => void;
+  toggleMacroEnabled: (id: string) => void;
   isRecordingWorkflow: boolean;
   recordedDraftSteps: any[];
+  setWorkflowRecording: (enabled: boolean) => void;
   addRecordedStep: (step: any) => void;
+  saveRecordedWorkflow: (name: string) => void;
   haltGhostLoop: boolean;
   resolveSafetyAction: (actionId: string) => void;
   refreshDeviceMemoryState: () => Promise<void>;
@@ -600,11 +604,70 @@ export const useVortexStore = create<ExtendedVortexState>((set, get) => ({
     }
   },
 
+  deleteMacro: (id) => {
+    try {
+      set((state) => {
+        const nextMacros = state.macros.filter((m) => m.id !== id);
+        AsyncStorage.setItem('vortex_persisted_macros_v5', JSON.stringify(nextMacros)).catch(() => {});
+        return { macros: nextMacros };
+      });
+    } catch (error) {
+      console.error(error);
+    }
+  },
+
+  toggleMacroEnabled: (id) => {
+    try {
+      set((state) => {
+        const nextMacros = state.macros.map((m) =>
+          m.id === id ? { ...m, enabled: m.enabled === false ? true : false } : m
+        );
+        AsyncStorage.setItem('vortex_persisted_macros_v5', JSON.stringify(nextMacros)).catch(() => {});
+        return { macros: nextMacros };
+      });
+    } catch (error) {
+      console.error(error);
+    }
+  },
+
   isRecordingWorkflow: false,
   recordedDraftSteps: [],
+  setWorkflowRecording: (enabled) => {
+    try {
+      set({ isRecordingWorkflow: enabled, ...(enabled ? { recordedDraftSteps: [] } : {}) });
+      NativeModules.VortexBridge?.setUserWorkflowRecording?.(enabled).catch(() => {});
+    } catch (error) {
+      console.error(error);
+    }
+  },
   addRecordedStep: (step) => {
     try {
       set((state) => ({ recordedDraftSteps: [...state.recordedDraftSteps, step] }));
+    } catch (error) {
+      console.error(error);
+    }
+  },
+  saveRecordedWorkflow: (name) => {
+    try {
+      const steps = get().recordedDraftSteps;
+      if (!name.trim() || steps.length === 0) return;
+      const wf: any = {
+        id: `wf_${Date.now()}`,
+        projectId: 'global',
+        workflowName: name.trim(),
+        name: name.trim(),
+        objective: name.trim(),
+        activeAgents: ['sysadmin'],
+        tasks: [],
+        steps,
+        status: 'idle',
+      };
+      set((state) => ({
+        workflows: [wf, ...state.workflows],
+        isRecordingWorkflow: false,
+        recordedDraftSteps: [],
+      }));
+      NativeModules.VortexBridge?.setUserWorkflowRecording?.(false).catch(() => {});
     } catch (error) {
       console.error(error);
     }

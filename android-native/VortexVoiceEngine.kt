@@ -69,6 +69,11 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun setLiveStreamingMode(enabled: Boolean, wakewordDir: String, sttDir: String) {
+        Companion.setLivePcmStreaming(reactContext, enabled, wakewordDir, sttDir)
+    }
+
+    @ReactMethod
     fun synthesizeOffline(text: String, outputPath: String, promise: Promise) {
         scope.launch {
             val path = synthesizeWavOffline(reactContext, text, outputPath)
@@ -100,6 +105,19 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
         private var audioRecord: AudioRecord? = null
         @Volatile private var isListening = false
         @Volatile private var isCommandCaptureMode = false
+        @Volatile private var isLivePcmStreaming = false
+
+        fun setLivePcmStreaming(
+            reactContext: ReactApplicationContext,
+            enabled: Boolean,
+            wakewordDir: String = "",
+            sttDir: String = ""
+        ) {
+            isLivePcmStreaming = enabled
+            if (enabled && !isListening) {
+                startZeroBeepLoop(reactContext, wakewordDir, sttDir)
+            }
+        }
         @Volatile private var lastTriggerMs = 0L
 
         private var sherpaKwsInstance: Any? = null
@@ -330,6 +348,18 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
                         floatBuf[i] = (shortBuf[i] / 32768.0f)
                     }
                     val rms = sqrt(sumSq / readCount)
+
+                    if (isLivePcmStreaming) {
+                        val pcmBytes = ByteArray(readCount * 2)
+                        for (i in 0 until readCount) {
+                            val v = shortBuf[i].toInt()
+                            pcmBytes[i * 2] = (v and 0xFF).toByte()
+                            pcmBytes[i * 2 + 1] = ((v shr 8) and 0xFF).toByte()
+                        }
+                        val b64 = android.util.Base64.encodeToString(pcmBytes, android.util.Base64.NO_WRAP)
+                        emitEvent(reactContext, "onLivePcmChunk", b64, rms)
+                        continue
+                    }
 
                     if (!isCommandCaptureMode) {
                         val wakewordMatched = feedSherpaKws(floatBuf, readCount)

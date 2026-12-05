@@ -140,6 +140,7 @@ export const VortexChatScreen: React.FC<Props> = ({
 
   const flatListRef = useRef<FlatList<ChatMessage>>(null);
   const liveSessionRef = useRef<VortexGeminiLiveSession | null>(null);
+  const livePcmSubRef = useRef<{ remove: () => void } | null>(null);
 
   const loadHistory = useCallback(async () => {
     const rows = await getThreadMessages(threadId, 100);
@@ -158,6 +159,8 @@ export const VortexChatScreen: React.FC<Props> = ({
 
   useEffect(() => {
     return () => {
+      livePcmSubRef.current?.remove();
+      NativeModules.VortexBridge?.setLiveStreamingMode?.(false).catch(() => {});
       liveSessionRef.current?.disconnect();
     };
   }, []);
@@ -205,6 +208,9 @@ export const VortexChatScreen: React.FC<Props> = ({
 
   const toggleGeminiLive = async () => {
     if (liveState !== 'OFF') {
+      livePcmSubRef.current?.remove();
+      livePcmSubRef.current = null;
+      NativeModules.VortexBridge?.setLiveStreamingMode?.(false).catch(() => {});
       liveSessionRef.current?.disconnect();
       liveSessionRef.current = null;
       setLiveState('OFF');
@@ -213,9 +219,17 @@ export const VortexChatScreen: React.FC<Props> = ({
 
     const session = new VortexGeminiLiveSession({
       onStateChange: (st) => {
-        if (st === 'LIVE') setLiveState('LIVE');
-        else if (st === 'CONNECTING') setLiveState('CONNECTING');
-        else setLiveState('OFF');
+        if (st === 'LIVE') {
+          setLiveState('LIVE');
+          NativeModules.VortexBridge?.setLiveStreamingMode?.(true).catch(() => {});
+        } else if (st === 'CONNECTING') {
+          setLiveState('CONNECTING');
+        } else {
+          livePcmSubRef.current?.remove();
+          livePcmSubRef.current = null;
+          NativeModules.VortexBridge?.setLiveStreamingMode?.(false).catch(() => {});
+          setLiveState('OFF');
+        }
       },
       onTranscriptDelta: (delta) => {
         setMessages((prev) => {
@@ -246,6 +260,12 @@ export const VortexChatScreen: React.FC<Props> = ({
       onBargeInDetected: () => {
         NativeModules.VortexVoiceEngine?.flushAudioTrack?.();
       },
+    });
+    livePcmSubRef.current?.remove();
+    livePcmSubRef.current = DeviceEventEmitter.addListener('onLivePcmChunk', (evt: { text?: string }) => {
+      if (evt?.text) {
+        session.sendPcm16kChunk(evt.text);
+      }
     });
     liveSessionRef.current = session;
     await session.connect();

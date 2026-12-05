@@ -18,6 +18,8 @@ import { VortexSelfEvolveSheet } from '../components/VortexSelfEvolveSheet';
 import { scanVortexAssets, VortexAssetManifest } from '../engines/vortexAssetProvisioner';
 import { exportEncryptedBrainBackup, importEncryptedBrainBackup } from '../engines/vortexBrainVault';
 import { getGeminiApiKeys, saveGeminiApiKeys } from '../engines/vortexLlmRouter';
+import { formatDaysMaskLabel, formatTime12Hour, vortexMacroScheduler } from '../engines/vortexMacroScheduler';
+import { vortexGhostAgent } from '../engines/vortexGhostAgent';
 import { syncWithPcCompanion } from '../engines/vortexPcSync';
 import { useVortexStore } from '../store/useVortexStore';
 import {
@@ -47,6 +49,16 @@ export const VortexSettingsVaultScreen: React.FC = () => {
   
   const loadedFontFamilies = useVortexStore((s) => s.loadedFontFamilies);
   const setLoadedFontFamilies = useVortexStore((s) => s.setLoadedFontFamilies);
+  const [macroPrompt, setMacroPrompt] = useState('');
+  const [workflowName, setWorkflowName] = useState('');
+  const macros = useVortexStore((s) => s.macros);
+  const deleteMacro = useVortexStore((s) => s.deleteMacro);
+  const toggleMacroEnabled = useVortexStore((s) => s.toggleMacroEnabled);
+  const workflows = useVortexStore((s) => s.workflows);
+  const isRecordingWorkflow = useVortexStore((s) => s.isRecordingWorkflow);
+  const recordedDraftSteps = useVortexStore((s) => s.recordedDraftSteps);
+  const setWorkflowRecording = useVortexStore((s) => s.setWorkflowRecording);
+  const saveRecordedWorkflow = useVortexStore((s) => s.saveRecordedWorkflow);
 
   const loadAll = useCallback(async () => {
     const gKeys = await getGeminiApiKeys();
@@ -284,7 +296,94 @@ export const VortexSettingsVaultScreen: React.FC = () => {
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>AES-256 BRAIN BACKUP & PC SYNC</Text>
+        <Text style={styles.cardTitle}>ALARMS, MACROS & GHOST WORKFLOW RECORDER</Text>
+        <View style={styles.row}>
+          <TextInput
+            value={macroPrompt}
+            onChangeText={setMacroPrompt}
+            placeholder="e.g. 7:30 am daily turbo sweep"
+            placeholderTextColor="#64748B"
+            style={[styles.input, { flex: 1 }]}
+          />
+          <Pressable
+            onPress={async () => {
+              const m = await vortexMacroScheduler.createMacroFromNaturalPrompt(macroPrompt);
+              if (m) {
+                setMacroPrompt('');
+                setStatusMsg(`Scheduled: ${m.name}`);
+              } else {
+                setStatusMsg('Include a time like "7:30 am" or "10 pm"');
+              }
+            }}
+            style={styles.secondaryBtn}
+          >
+            <Text style={styles.secondaryBtnText}>Schedule</Text>
+          </Pressable>
+        </View>
+
+        {macros.map((m) => (
+          <View key={m.id} style={styles.slotRow}>
+            <Pressable onPress={() => toggleMacroEnabled(m.id)} style={{ flex: 1 }}>
+              <Text style={styles.assetLine}>
+                {m.enabled !== false ? '[ON] ' : '[OFF] '}
+                {formatTime12Hour(m.hour, m.minute)} • {formatDaysMaskLabel(m.daysMask)} • {m.trigger || m.name}
+              </Text>
+            </Pressable>
+            <Pressable onPress={() => deleteMacro(m.id)}>
+              <Text style={{ color: '#F87171', fontSize: 11, fontWeight: '700' }}>Del</Text>
+            </Pressable>
+          </View>
+        ))}
+
+        <Text style={styles.cardTitle}>
+          WORKFLOW RECORDER ({isRecordingWorkflow ? `RECORDING ${recordedDraftSteps.length} STEPS` : `${workflows.length} SAVED`})
+        </Text>
+        <View style={styles.row}>
+          <TextInput
+            value={workflowName}
+            onChangeText={setWorkflowName}
+            placeholder="Workflow name (e.g. College Login)"
+            placeholderTextColor="#64748B"
+            style={[styles.input, { flex: 1 }]}
+          />
+          <Pressable
+            onPress={() => {
+              if (!isRecordingWorkflow) {
+                setWorkflowRecording(true);
+                setStatusMsg('Recording taps & text across apps...');
+              } else {
+                saveRecordedWorkflow(workflowName || `Workflow ${workflows.length + 1}`);
+                setWorkflowName('');
+                setStatusMsg('Workflow saved!');
+              }
+            }}
+            style={isRecordingWorkflow ? styles.primaryBtn : styles.secondaryBtn}
+          >
+            <Text style={isRecordingWorkflow ? styles.primaryBtnText : styles.secondaryBtnText}>
+              {isRecordingWorkflow ? 'Stop & Save' : 'Record'}
+            </Text>
+          </Pressable>
+        </View>
+
+        {workflows.map((wf: any) => (
+          <View key={wf.id} style={styles.slotRow}>
+            <Text style={[styles.assetLine, { flex: 1 }]}>
+              {wf.name || wf.workflowName} ({(wf.steps || wf.tasks || []).length} steps)
+            </Text>
+            <Pressable
+              onPress={async () => {
+                const res = await vortexGhostAgent.executeCommand(wf.name || wf.workflowName);
+                setStatusMsg(res.replyText);
+              }}
+            >
+              <Text style={{ color: '#34D399', fontSize: 11, fontWeight: '800' }}>Replay</Text>
+            </Pressable>
+          </View>
+        ))}
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>AES-256 BRAIN BACKUP (STANDALONE PHONE SAFE • PC OPTIONAL)</Text>
         <TextInput
           value={backupPass}
           onChangeText={setBackupPass}

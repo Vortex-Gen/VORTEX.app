@@ -1,5 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
-import { CheckCircle2, Code2, FolderGit2, Play, Plus, Upload, X, Cpu } from 'lucide-react-native';
+import { CheckCircle2, Code2, Cpu, FolderGit2, Play, Plus, Upload, X } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import {
   DeviceEventEmitter,
@@ -43,6 +43,7 @@ export const VortexDevStudioScreen: React.FC = () => {
   const [discoveryNotes, setDiscoveryNotes] = useState('60fps touch controls, pure OLED #000000 aesthetic, offline single-bundle');
   const [statusLog, setStatusLog] = useState('');
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
+  const [codeViewerOpen, setCodeViewerOpen] = useState(false);
   const [selfEvolveOpen, setSelfEvolveOpen] = useState(false);
 
   const refreshAll = async (selectId?: string) => {
@@ -266,6 +267,10 @@ export const VortexDevStudioScreen: React.FC = () => {
                 <Play size={16} color="#000000" />
                 <Text style={styles.primaryBtnText}>Live Preview ({files.length} files)</Text>
               </Pressable>
+              <Pressable onPress={() => setCodeViewerOpen(true)} style={styles.secondaryBtn}>
+                <Code2 size={16} color="#34D399" />
+                <Text style={[styles.secondaryBtnText, { color: '#34D399' }]}>View Code</Text>
+              </Pressable>
               <Pressable onPress={handleGithubPush} style={styles.secondaryBtn}>
                 <FolderGit2 size={16} color="#38BDF8" />
                 <Text style={styles.secondaryBtnText}>Push GitHub</Text>
@@ -307,6 +312,25 @@ export const VortexDevStudioScreen: React.FC = () => {
             </View>
             <VortexSelfEvolveSheet onClose={() => setSelfEvolveOpen(false)} />
           </View>
+        </View>
+      </Modal>
+
+      <Modal visible={codeViewerOpen} animationType="slide">
+        <View style={styles.previewModal}>
+          <View style={styles.previewHeader}>
+            <Text style={styles.previewTitle}>GENERATED FILES ({files.length})</Text>
+            <Pressable onPress={() => setCodeViewerOpen(false)} style={styles.closeBtn}>
+              <X size={20} color="#F8FAFC" />
+            </Pressable>
+          </View>
+          <ScrollView style={{ flex: 1, padding: 14 }}>
+            {files.map((f) => (
+              <View key={f.filePath} style={[styles.bpBox, { marginBottom: 12 }]}>
+                <Text style={styles.bpTitle}>{f.filePath} {f.verified ? '• VERIFIED' : '• UNVERIFIED'}</Text>
+                <Text style={{ color: '#E2E8F0', fontSize: 11, fontFamily: 'monospace' }}>{f.content}</Text>
+              </View>
+            ))}
+          </ScrollView>
         </View>
       </Modal>
     </ScrollView>
