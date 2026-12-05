@@ -25,7 +25,7 @@ import {
   upsertThread,
 } from '../db/vortexSqliteRag';
 import { indexDocumentText, queryHybridRag, RagCitation } from '../engines/vortexVectorRag';
-import { speakVortexResponse, stopCurrentSpeech } from '../engines/vortexVoiceWakeword';
+import { speakVortexResponse, startNativeWakewordDaemon, stopCurrentSpeech } from '../engines/vortexVoiceWakeword';
 
 interface Props {
   threadId: string;
@@ -399,6 +399,30 @@ export const VortexChatScreen: React.FC<Props> = ({
     }
   };
 
+  const handleMicTap = async () => {
+    try {
+      const ok = await startNativeWakewordDaemon(
+        () => {},
+        (transcript) => {
+          setInputText((prev) => (prev ? `${prev} ${transcript}` : transcript));
+        }
+      );
+      if (ok && NativeModules.VortexBridge?.triggerCommandCapture) {
+        await NativeModules.VortexBridge.triggerCommandCapture();
+      } else {
+        const Voice = require('@react-native-voice/voice').default;
+        Voice.onSpeechResults = (e: { value?: string[] }) => {
+          const text = e?.value?.[0]?.trim();
+          if (text) setInputText((prev) => (prev ? `${prev} ${text}` : text));
+        };
+        await Voice.start('en-US');
+      }
+    } catch {
+      setAttachedNotice('Mic unavailable — check Microphone permission in Settings');
+      setTimeout(() => setAttachedNotice(null), 3000);
+    }
+  };
+
   return (
     <KeyboardAvoidingView
       style={styles.root}
@@ -473,7 +497,7 @@ export const VortexChatScreen: React.FC<Props> = ({
         />
 
         <Pressable
-          onPress={() => NativeModules.VortexBridge?.triggerCommandCapture?.()}
+          onPress={handleMicTap}
           style={styles.toolBtn}
         >
           <Mic size={18} color="#A78BFA" />

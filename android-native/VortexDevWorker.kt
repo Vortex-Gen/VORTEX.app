@@ -89,7 +89,15 @@ class VortexDevWorker(
             .setOngoing(true)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", cancelIntent)
             .build()
-        return ForegroundInfo(NOTIF_ID, notif)
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            ForegroundInfo(
+                NOTIF_ID,
+                notif,
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            ForegroundInfo(NOTIF_ID, notif)
+        }
     }
 
     private fun emitProgress(projectId: String, step: Int, total: Int, state: String, taskId: String) {

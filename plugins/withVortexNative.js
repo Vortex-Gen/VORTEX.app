@@ -85,6 +85,10 @@ const withVortexGradle = (config) => {
 const withVortexManifest = (config) => {
   return withAndroidManifest(config, (cfg) => {
     const manifest = cfg.modResults.manifest;
+    if (!manifest.$) manifest.$ = {};
+    if (!manifest.$['xmlns:tools']) {
+      manifest.$['xmlns:tools'] = 'http://schemas.android.com/tools';
+    }
     if (!manifest['uses-permission']) {
       manifest['uses-permission'] = [];
     }
@@ -160,6 +164,13 @@ const withVortexManifest = (config) => {
     }
 
     const services = [
+      {
+        $: {
+          'android:name': 'androidx.work.impl.foreground.SystemForegroundService',
+          'android:foregroundServiceType': 'dataSync',
+          'tools:node': 'merge',
+        },
+      },
       {
         $: {
           'android:name': '.VortexAccessibilityService',
