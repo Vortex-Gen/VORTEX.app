@@ -59,10 +59,10 @@ const withVortexGradle = (config) => {
         `defaultConfig {\n        ndk {\n            abiFilters "arm64-v8a"\n        }`
       );
     }
-    if (!contents.includes('libsherpa-onnx-jni.so')) {
+    if (!contents.includes('libreactnative.so')) {
       contents = contents.replace(
         /android\s*\{/,
-        `android {\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n            pickFirsts += ['**/libonnxruntime.so', '**/libsherpa-onnx-jni.so', '**/librnllama.so', '**/libc++_shared.so']\n        }\n    }`
+        `android {\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n            pickFirsts += ['**/libreactnative.so', '**/libjsi.so', '**/libfbjni.so', '**/libonnxruntime.so', '**/libsherpa-onnx-jni.so', '**/librnllama.so', '**/libc++_shared.so']\n        }\n    }`
       );
     }
     const depsBlock = `
