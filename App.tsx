@@ -1,6 +1,6 @@
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useState } from 'react';
-import { DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform, StyleSheet, Text, View } from 'react-native';
+import { AppState, DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { VortexErrorBoundary } from './src/components/VortexErrorBoundary';
 import { VortexNavigationShell, WorkspaceId } from './src/components/VortexNavigationShell';
@@ -53,6 +53,37 @@ async function persistOverlayExchange(userText: string, assistantText: string, m
   DeviceEventEmitter.emit('VORTEX_THREAD_UPDATED', { threadId });
 }
 
+
+async function requestAndroidPermissionsWhenAttached() {
+  if (Platform.OS !== 'android') return;
+  try {
+    if (AppState.currentState !== 'active') {
+      await new Promise<void>((resolve) => {
+        const sub = AppState.addEventListener('change', (state) => {
+          if (state === 'active') {
+            sub.remove();
+            resolve();
+          }
+        });
+        setTimeout(() => {
+          sub.remove();
+          resolve();
+        }, 2500);
+      });
+    }
+    await new Promise((r) => setTimeout(r, 500));
+    if (AppState.currentState !== 'active') return;
+
+    const perms = [
+      PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+      PermissionsAndroid.PERMISSIONS.CAMERA,
+    ];
+    if (Number(Platform.Version) >= 33 && PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) {
+      perms.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+    }
+    await PermissionsAndroid.requestMultiple(perms).catch(() => {});
+  } catch {}
+}
 
 export default function App() {
   const [workspace, setWorkspace] = useState<WorkspaceId>('CHAT');
@@ -118,16 +149,7 @@ export default function App() {
           if (monoMatch) setMonoFont(monoMatch);
         }
 
-        if (Platform.OS === 'android') {
-          const perms = [
-            PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
-            PermissionsAndroid.PERMISSIONS.CAMERA,
-          ];
-          if (Number(Platform.Version) >= 33 && PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) {
-            perms.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
-          }
-          await PermissionsAndroid.requestMultiple(perms);
-        }
+        requestAndroidPermissionsWhenAttached().catch(() => {});
       } catch (e: any) {
         if (mounted) setBootError(e?.message || 'Boot sequence error');
       }
@@ -232,6 +254,12 @@ export default function App() {
       <View style={styles.errorScreen}>
         <Text style={styles.errorTitle}>VORTEX RECOVERY</Text>
         <Text style={styles.errorBody}>{bootError}</Text>
+        <Pressable
+          onPress={() => setBootError(null)}
+          style={{ marginTop: 18, backgroundColor: '#38BDF8', paddingHorizontal: 20, paddingVertical: 10, borderRadius: 12 }}
+        >
+          <Text style={{ color: '#000000', fontWeight: '800', fontSize: 12 }}>CONTINUE TO VORTEX</Text>
+        </Pressable>
       </View>
     );
   }

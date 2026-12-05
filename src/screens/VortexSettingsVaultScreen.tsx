@@ -164,6 +164,7 @@ export const VortexSettingsVaultScreen: React.FC = () => {
         <View style={styles.row}>
           <Pressable
             onPress={async () => {
+              await NativeModules.VortexBridge?.requestAllFilesAccess?.().catch(() => {});
               const base = 'file:///storage/emulated/0/Vortex/';
               const dirs = [
                 `${base}model/wakeword/`,

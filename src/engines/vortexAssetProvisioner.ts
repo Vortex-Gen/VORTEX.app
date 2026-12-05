@@ -64,13 +64,6 @@ async function resolveBaseVortexDir(): Promise<{ uri: string; external: boolean 
       if (extInfo.exists && extInfo.isDirectory) {
         return { uri: EXTERNAL_ROOT, external: true };
       }
-      if (NativeModules.VortexBridge?.requestAllFilesAccess) {
-        await NativeModules.VortexBridge.requestAllFilesAccess();
-      }
-      const retryInfo = await FileSystem.getInfoAsync(EXTERNAL_ROOT);
-      if (retryInfo.exists && retryInfo.isDirectory) {
-        return { uri: EXTERNAL_ROOT, external: true };
-      }
     } catch {}
   }
   const fallback = `${FileSystem.documentDirectory || ''}Vortex/`;
