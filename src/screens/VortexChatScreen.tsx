@@ -124,6 +124,13 @@ export const VortexChatScreen: React.FC<Props> = ({
         setAttachedNotice(`Attached image: ${item.name}`);
       }
     } else if (item.type === 'document') {
+      const info = await FileSystem.getInfoAsync(item.uri).catch(() => null);
+      const sizeBytes = info && info.exists && !info.isDirectory ? info.size || 0 : 0;
+      if (lowerName.endsWith('.pdf') || sizeBytes > 1_500_000) {
+        setAttachedNotice(`Skipped raw indexing for binary/large file: ${item.name}`);
+        setTimeout(() => setAttachedNotice(null), 3500);
+        return;
+      }
       const raw = await FileSystem.readAsStringAsync(item.uri).catch(() => '');
       if (raw.length > 0) {
         const count = await indexDocumentText(item.name, raw);
@@ -277,7 +284,22 @@ export const VortexChatScreen: React.FC<Props> = ({
     setInputText('');
 
     if (liveState === 'LIVE' && liveSessionRef.current) {
+      const nowLive = Date.now();
+      const userLiveMsg: ChatMessage = {
+        id: `u_${nowLive}`,
+        threadId,
+        role: 'user',
+        content: prompt,
+        modelUsed: '',
+        citationsJson: '[]',
+        timestamp: nowLive,
+        createdAt: nowLive,
+        status: 'complete',
+      };
+      await insertMessage(userLiveMsg);
+      setMessages((prev) => [...prev, userLiveMsg]);
       liveSessionRef.current.sendUserTextTurn(prompt);
+      return;
     }
 
     const now = Date.now();
@@ -418,7 +440,6 @@ export const VortexChatScreen: React.FC<Props> = ({
         )}
         contentContainerStyle={styles.listContent}
         removeClippedSubviews={true}
-        maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
         onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: false })}
         ListEmptyComponent={
           <View style={styles.emptyWrap}>

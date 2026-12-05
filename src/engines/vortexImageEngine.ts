@@ -984,7 +984,8 @@ export async function removeBackgroundModnet(
 
   for (let i = 0; i < checkLen; i++) {
     const rawAlpha = alphaMask[i];
-    const alphaVal = rawAlpha >= featherThreshold ? rawAlpha : 0;
+    const clamped = Math.max(0, Math.min(1, rawAlpha));
+        const alphaVal = clamped >= featherThreshold ? clamped : 0;
     if (alphaVal > 0) {
       foregroundPixels += 1;
     }

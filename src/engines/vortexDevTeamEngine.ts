@@ -127,7 +127,7 @@ async function huntAndProvisionProjectAssets(
   const baseAssetDir = `${FileSystem.documentDirectory}Vortex/projects/${project.slug}/assets/`;
   await FileSystem.makeDirectoryAsync(baseAssetDir, { intermediates: true }).catch(() => {});
 
-  for (const asset of blueprint.requiredAssets.slice(0, 4)) {
+  for (const asset of (blueprint.requiredAssets || []).slice(0, 4)) {
     const localUri = `${baseAssetDir}${asset.fileName}`;
     try {
       if (asset.type === 'TEXTURE') {

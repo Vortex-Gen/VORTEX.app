@@ -65,7 +65,7 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun enterCommandMode() {
-        Companion.enterCommandCapture()
+        Companion.enterCommandCapture(reactContext)
     }
 
     @ReactMethod
@@ -395,7 +395,13 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
             }
         }
 
-        fun enterCommandCapture() {
+        fun enterCommandCapture(reactContext: ReactApplicationContext? = null) {
+            if (!isListening || sherpaSttInstance == null) {
+                if (reactContext != null) {
+                    emitEvent(reactContext, "onVoiceError", "SHERPA_STT_UNAVAILABLE", 0.0)
+                }
+                return
+            }
             isCommandCaptureMode = true
         }
 

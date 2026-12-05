@@ -1,3 +1,4 @@
+import * as FileSystem from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import { CheckCircle2, Code2, Cpu, FolderGit2, Play, Plus, Upload, X } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';

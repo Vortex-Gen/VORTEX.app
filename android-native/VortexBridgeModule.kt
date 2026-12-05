@@ -211,6 +211,9 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
                 putExtra("macroId", macroId)
                 putExtra("macroName", macroId)
                 putExtra("payload", payloadJson)
+                putExtra("hour", hour)
+                putExtra("minute", minute)
+                putExtra("daysMask", daysMask)
             }
             val pendingIntent = PendingIntent.getBroadcast(
                 reactContext,
@@ -222,11 +225,21 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
                 set(java.util.Calendar.HOUR_OF_DAY, hour)
                 set(java.util.Calendar.MINUTE, minute)
                 set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
                 if (timeInMillis <= System.currentTimeMillis()) {
                     add(java.util.Calendar.DAY_OF_YEAR, 1)
                 }
+                if (daysMask > 0) {
+                    for (step in 0 until 7) {
+                        val dayBit = 1 shl (get(java.util.Calendar.DAY_OF_WEEK) - 1)
+                        if ((daysMask and dayBit) != 0) break
+                        add(java.util.Calendar.DAY_OF_YEAR, 1)
+                    }
+                }
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && alarmManager?.canScheduleExactAlarms() == false) {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pendingIntent)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 alarmManager?.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pendingIntent)
             } else {
                 alarmManager?.setExact(AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pendingIntent)
@@ -396,7 +409,7 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun triggerCommandCapture(promise: Promise) {
         try {
-            VortexVoiceEngine.enterCommandCapture()
+            VortexVoiceEngine.enterCommandCapture(reactContext)
             promise.resolve(true)
         }
 

@@ -52,6 +52,12 @@ class VortexAlarmMacroReceiver : BroadcastReceiver() {
             val macroId = intent.getStringExtra("macroId") ?: "ID_${System.currentTimeMillis()}"
             val payload = intent.getStringExtra("payload") ?: "{}"
             val repeatCount = intent.getIntExtra("repeatCount", 0)
+            val daysMask = intent.getIntExtra("daysMask", 0)
+            val alarmHour = intent.getIntExtra("hour", -1)
+            val alarmMinute = intent.getIntExtra("minute", -1)
+            if (daysMask > 0 && alarmHour in 0..23 && alarmMinute in 0..59) {
+                rescheduleNextMatchingDay(context, macroId, payload, alarmHour, alarmMinute, daysMask)
+            }
 
             val eventData = JSONObject().apply {
                 put("macroId", macroId)
@@ -188,5 +194,51 @@ class VortexAlarmMacroReceiver : BroadcastReceiver() {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to release wakelock for tag: $tag", e)
         }
+    }
+
+    private fun rescheduleNextMatchingDay(
+        context: Context,
+        macroId: String,
+        payload: String,
+        hour: Int,
+        minute: Int,
+        daysMask: Int
+    ) {
+        try {
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager ?: return
+            val cal = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, hour)
+                set(java.util.Calendar.MINUTE, minute)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+                add(java.util.Calendar.DAY_OF_YEAR, 1)
+                for (step in 0 until 7) {
+                    val dayBit = 1 shl (get(java.util.Calendar.DAY_OF_WEEK) - 1)
+                    if ((daysMask and dayBit) != 0) break
+                    add(java.util.Calendar.DAY_OF_YEAR, 1)
+                }
+            }
+            val nextIntent = Intent(context, VortexAlarmMacroReceiver::class.java).apply {
+                putExtra("macroId", macroId)
+                putExtra("macroName", macroId)
+                putExtra("payload", payload)
+                putExtra("hour", hour)
+                putExtra("minute", minute)
+                putExtra("daysMask", daysMask)
+            }
+            val pi = android.app.PendingIntent.getBroadcast(
+                context,
+                macroId.hashCode(),
+                nextIntent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
+                am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setExactAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
+            } else {
+                am.setExact(android.app.AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
+            }
+        } catch (_: Exception) {}
     }
 }

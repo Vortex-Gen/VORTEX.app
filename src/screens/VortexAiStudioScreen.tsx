@@ -357,7 +357,12 @@ export const VortexAiStudioScreen: React.FC = () => {
     setBusyLabel(`Binary-searching exact ${kb} KB target...`);
     try {
       const fmt = exportFormat === 'webp' ? 'webp' : 'jpeg';
-      const out = await compressToTargetKb(workingUri, kb, fmt);
+      const preState: ImageEditState =
+        workingUri === sourceUri
+          ? editState
+          : { ...editState, rotation: 0, flipH: false, flipV: false, aspectRatio: 'FREE' };
+      const preRendered = await renderNonDestructivePipeline(workingUri, preState, fmt, 0.94);
+      const out = await compressToTargetKb(preRendered.uri, kb, fmt);
       setWorkingUri(out.uri);
       setStatusBanner(`Compressed to ${out.sizeKb} KB (${out.width}x${out.height} ${fmt.toUpperCase()})`);
       await refreshDiagnostics(out.uri);

@@ -335,7 +335,11 @@ export async function searchRagVector(projectId: string, queryEmbedding: Float32
     let sim = 0;
     let vec: Float32Array | null = null;
     if (r.embeddingBlob && r.embeddingBlob.byteLength >= 16) {
-      vec = new Float32Array(r.embeddingBlob.buffer, r.embeddingBlob.byteOffset, Math.floor(r.embeddingBlob.byteLength / 4));
+      const aligned =
+        r.embeddingBlob.byteOffset % 4 === 0
+          ? r.embeddingBlob
+          : new Uint8Array(r.embeddingBlob);
+      vec = new Float32Array(aligned.buffer, aligned.byteOffset, Math.floor(aligned.byteLength / 4));
     } else if (r.embeddingJson) {
       try {
         const arr = JSON.parse(r.embeddingJson);

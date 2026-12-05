@@ -35,7 +35,8 @@ class VortexNotificationListener : NotificationListenerService() {
             try {
                 val service = activeInstance ?: return false
                 val sbn = service.getActiveNotifications().find { it.key == notificationKey } ?: return false
-                for (action in sbn.notification.actions) {
+                val actions = sbn.notification.actions ?: return false
+                for (action in actions) {
                     if (action != null && action.remoteInputs != null) {
                         for (remoteInput in action.remoteInputs) {
                             val intent = Intent().apply {
@@ -268,6 +269,7 @@ class VortexNotificationListener : NotificationListenerService() {
                 put("text", bodyText)
                 put("subText", payload.getString("subText") ?: "")
                 put("canReply", if (payload.hasKey("canDirectReply")) payload.getBoolean("canDirectReply") else false)
+                put("otp", payload.getString("otp") ?: "")
                 put("timestamp", System.currentTimeMillis())
             }
 
@@ -297,7 +299,7 @@ class VortexNotificationListener : NotificationListenerService() {
                                             putString("packageName", obj.optString("packageName", ""))
                                             putString("title", obj.optString("title", ""))
                                             putString("body", obj.optString("text", ""))
-                                            putString("otp", "")
+                                            putString("otp", obj.optString("otp", ""))
                                             putBoolean("canDirectReply", obj.optBoolean("canReply", false))
                                             putDouble("timestamp", obj.optDouble("timestamp", System.currentTimeMillis().toDouble()))
                                         }

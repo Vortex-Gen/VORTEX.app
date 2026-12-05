@@ -558,13 +558,16 @@ export interface BooleanEvaluationReport {
 
 export function evaluateBooleanExpression(rawExpr: string): BooleanEvaluationReport | null {
   const cleaned = rawExpr
-    .replace(/AND/gi, '&&')
-    .replace(/OR/gi, '||')
-    .replace(/NOT\s*\(/gi, '!(')
-    .replace(/NOT\s+([A-D])/gi, '!$1')
+    .replace(/\bAND\b/gi, '&&')
+    .replace(/\bOR\b/gi, '||')
+    .replace(/\bNOT\s*\(/gi, '!(')
+    .replace(/\bNOT\s+([A-Da-d])/gi, (_, v) => `!${v.toUpperCase()}`)
+    .replace(/\b([a-d])\b/g, (m) => m.toUpperCase())
     .replace(/([A-D])'/g, '!$1')
+    .replace(/\./g, '&&')
     .replace(/\+/g, '||')
     .replace(/\*/g, '&&')
+    .replace(/([A-D\)])\s*(?=[A-D!\(])/g, '$1 && ')
     .trim();
 
   const varSet = new Set<string>();

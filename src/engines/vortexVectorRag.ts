@@ -200,11 +200,11 @@ export async function queryHybridRag(query: string, topK = 4): Promise<RagCitati
   const scored = chunks.map((c) => {
     let vecScore = 0;
     if (queryVec && c.embeddingBlob && c.embeddingBlob.byteLength >= 384 * 4) {
-      const restored = new Float32Array(
-        c.embeddingBlob.buffer,
-        c.embeddingBlob.byteOffset,
-        384
-      );
+      const aligned =
+        c.embeddingBlob.byteOffset % 4 === 0
+          ? c.embeddingBlob
+          : new Uint8Array(c.embeddingBlob);
+      const restored = new Float32Array(aligned.buffer, aligned.byteOffset, 384);
       vecScore = cosineSimilarity(queryVec, restored);
     }
     const kwScore = bm25KeywordScore(qTokens, c.chunkText);
