@@ -60,9 +60,6 @@ export default function App() {
   useEffect(() => {
     useVortexStore.getState().setActiveThread?.(activeThreadId);
   }, [activeThreadId]);
-  useEffect(() => {
-    useVortexStore.getState().setActiveThread?.(activeThreadId);
-  }, [activeThreadId]);
   const [freeRamMb, setFreeRamMb] = useState<number>(1800);
   const [profileMode, setProfileMode] = useState<ContextProfileMode>('BALANCED');
   const [uiFont, setUiFont] = useState<string | undefined>(undefined);
@@ -121,7 +118,10 @@ export default function App() {
         }
 
         if (Platform.OS === 'android') {
-          const perms = [PermissionsAndroid.PERMISSIONS.RECORD_AUDIO];
+          const perms = [
+            PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+            PermissionsAndroid.PERMISSIONS.CAMERA,
+          ];
           if (Number(Platform.Version) >= 33 && PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) {
             perms.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
           }

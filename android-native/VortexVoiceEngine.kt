@@ -50,7 +50,23 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun playPcmChunk(base64: String) {
-        Companion.playPcm(base64)
+        Companion.playPcm(base64, 24000)
+    }
+
+    @ReactMethod
+    fun playPcmChunkWithRate(base64: String, sampleRate: Int) {
+        Companion.playPcm(base64, if (sampleRate > 0) sampleRate else 24000)
+    }
+
+    @ReactMethod
+    fun getVoiceEngineStatus(promise: Promise) {
+        val map = Arguments.createMap().apply {
+            putBoolean("isListening", isListening)
+            putBoolean("kwsReady", sherpaKwsInstance != null)
+            putBoolean("sttReady", sherpaSttInstance != null)
+            putBoolean("ttsReady", sherpaTtsInstance != null)
+        }
+        promise.resolve(map)
     }
 
     @ReactMethod
@@ -153,18 +169,57 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
             }
         }
 
-        fun playPcm(base64: String) {
+        private var currentTrackRate = 24000
+
+        private fun readProp(target: Any, name: String): Any? {
+            return try {
+                target.javaClass.getField(name).get(target)
+            } catch (_: Exception) {
+                try {
+                    val getter = "get" + name.replaceFirstChar { it.uppercase() }
+                    target.javaClass.getMethod(getter).invoke(target)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
+
+        private fun writeProp(target: Any, name: String, value: Any) {
+            try {
+                target.javaClass.getField(name).set(target, value)
+            } catch (_: Exception) {
+                try {
+                    val setter = "set" + name.replaceFirstChar { it.uppercase() }
+                    val method = target.javaClass.methods.firstOrNull {
+                        it.name == setter && it.parameterTypes.size == 1
+                    }
+                    method?.invoke(target, value)
+                } catch (e: Exception) {
+                    android.util.Log.w("VortexVoiceEngine", "Reflection write failed for $name: ${e.message}")
+                }
+            }
+        }
+
+        fun playPcm(base64: String, rate: Int = 24000) {
             try {
                 val data = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
-                if (audioTrack == null) {
-                    val rate = 16000
-                    val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                if (audioTrack == null || currentTrackRate != rate) {
+                    try {
+                        audioTrack?.stop()
+                        audioTrack?.release()
+                    } catch (_: Exception) {}
+                    currentTrackRate = rate
+                    val minBuf = AudioTrack.getMinBufferSize(
+                        rate,
+                        AudioFormat.CHANNEL_OUT_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT
+                    )
                     audioTrack = AudioTrack(
                         AudioManager.STREAM_MUSIC,
                         rate,
                         AudioFormat.CHANNEL_OUT_MONO,
                         AudioFormat.ENCODING_PCM_16BIT,
-                        minBuf.coerceAtLeast(3200),
+                        minBuf.coerceAtLeast(4800),
                         AudioTrack.MODE_STREAM
                     )
                     audioTrack?.play()
@@ -215,21 +270,23 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
                 val kwsDirFile = File(wakewordDir)
                 if (kwsDirFile.exists() && kwsDirFile.isDirectory) {
                     val cfg = kwsConfigCls.getDeclaredConstructor().newInstance()
-                    val modelCfg = cfg.javaClass.getField("modelConfig").get(cfg)
+                    val modelCfg = readProp(cfg, "modelConfig")
                     val enc = scanDirForFile(kwsDirFile, "encoder")
                     val dec = scanDirForFile(kwsDirFile, "decoder")
                     val joi = scanDirForFile(kwsDirFile, "joiner")
                     val tok = scanDirForFile(kwsDirFile, "tokens")
                     val kwFile = scanDirForFile(kwsDirFile, "keywords")
 
-                    modelCfg.javaClass.getField("transducer").get(modelCfg).let { t ->
-                        if (enc.isNotEmpty()) t.javaClass.getField("encoder").set(t, enc)
-                        if (dec.isNotEmpty()) t.javaClass.getField("decoder").set(t, dec)
-                        if (joi.isNotEmpty()) t.javaClass.getField("joiner").set(t, joi)
+                    val modelCfg = readProp(cfg, "modelConfig")
+                    val transducer = modelCfg?.let { readProp(it, "transducer") }
+                    if (transducer != null) {
+                        if (enc.isNotEmpty()) writeProp(transducer, "encoder", enc)
+                        if (dec.isNotEmpty()) writeProp(transducer, "decoder", dec)
+                        if (joi.isNotEmpty()) writeProp(transducer, "joiner", joi)
                     }
-                    if (tok.isNotEmpty()) modelCfg.javaClass.getField("tokens").set(modelCfg, tok)
-                    if (kwFile.isNotEmpty()) cfg.javaClass.getField("keywordsFile").set(cfg, kwFile)
-                    cfg.javaClass.getField("maxActivePaths").set(cfg, 4)
+                    if (modelCfg != null && tok.isNotEmpty()) writeProp(modelCfg, "tokens", tok)
+                    if (kwFile.isNotEmpty()) writeProp(cfg, "keywordsFile", kwFile)
+                    writeProp(cfg, "maxActivePaths", 4)
                     
                     sherpaKwsInstance = instantiateSherpa(kwsCls, kwsConfigCls, cfg)
                     if (sherpaKwsInstance != null) {
@@ -247,18 +304,18 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
                 val sttDirFile = File(sttDir)
                 if (sttDirFile.exists() && sttDirFile.isDirectory) {
                     val cfg = sttConfigCls.getDeclaredConstructor().newInstance()
-                    val modelCfg = cfg.javaClass.getField("modelConfig").get(cfg)
+                    val modelCfg = readProp(cfg, "modelConfig")
                     val enc = scanDirForFile(sttDirFile, "encoder")
                     val dec = scanDirForFile(sttDirFile, "decoder")
                     val joi = scanDirForFile(sttDirFile, "joiner")
                     val tok = scanDirForFile(sttDirFile, "tokens")
 
-                    modelCfg.javaClass.getField("transducer").get(modelCfg).let { t ->
-                        if (enc.isNotEmpty()) t.javaClass.getField("encoder").set(t, enc)
-                        if (dec.isNotEmpty()) t.javaClass.getField("decoder").set(t, dec)
-                        if (joi.isNotEmpty()) t.javaClass.getField("joiner").set(t, joi)
+                    readProp(modelCfg, "transducer").let { t ->
+                        if (enc.isNotEmpty()) writeProp(t, "encoder", enc)
+                        if (dec.isNotEmpty()) writeProp(t, "decoder", dec)
+                        if (joi.isNotEmpty()) writeProp(t, "joiner", joi)
                     }
-                    if (tok.isNotEmpty()) modelCfg.javaClass.getField("tokens").set(modelCfg, tok)
+                    if (tok.isNotEmpty()) writeProp(modelCfg, "tokens", tok)
                     
                     sherpaSttInstance = instantiateSherpa(sttCls, sttConfigCls, cfg)
                     if (sherpaSttInstance != null) {
@@ -278,14 +335,14 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
                     val cfg = ttsConfigCls.getDeclaredConstructor().newInstance()
                     val modelField = cfg.javaClass.getField("model")
                     val modelObj = modelField.get(cfg)
-                    val vits = modelObj.javaClass.getField("vits").get(modelObj)
+                    val vits = readProp(modelObj, "vits")
                     val modelFile = scanDirForFile(ttsDir, "lessac").ifEmpty { scanDirForFile(ttsDir, ".onnx", false) }
                     val tokensFile = scanDirForFile(ttsDir, "tokens")
                     val espeakDir = File(ttsDir, "espeak-ng-data")
 
-                    if (modelFile.isNotEmpty()) vits.javaClass.getField("model").set(vits, modelFile)
-                    if (tokensFile.isNotEmpty()) vits.javaClass.getField("tokens").set(vits, tokensFile)
-                    if (espeakDir.exists()) vits.javaClass.getField("dataDir").set(vits, espeakDir.absolutePath)
+                    if (modelFile.isNotEmpty()) writeProp(vits, "model", modelFile)
+                    if (tokensFile.isNotEmpty()) writeProp(vits, "tokens", tokensFile)
+                    if (espeakDir.exists()) writeProp(vits, "dataDir", espeakDir.absolutePath)
 
                     sherpaTtsInstance = instantiateSherpa(ttsCls, ttsConfigCls, cfg)
                 }

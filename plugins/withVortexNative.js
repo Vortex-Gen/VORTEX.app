@@ -219,6 +219,13 @@ const withVortexManifest = (config) => {
           'android:permission': 'android.permission.BIND_VOICE_INTERACTION',
           'android:exported': 'true',
         },
+      {
+        $: {
+          'android:name': '.VortexAssistSessionService',
+          'android:permission': 'android.permission.BIND_VOICE_INTERACTION',
+          'android:exported': 'true',
+        },
+      },
         'intent-filter': [{ action: [{ $: { 'android:name': 'android.service.voice.VoiceInteractionService' } }] }],
         'meta-data': [{ $: { 'android:name': 'android.voice_interaction', 'android:resource': '@xml/vortex_voice_interaction_config' } }],
       },
@@ -323,8 +330,7 @@ const withVortexNativeSync = (config) => {
 
       const voiceXml = `<?xml version="1.0" encoding="utf-8"?>
 <voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:sessionService=".VortexVoiceSessionService"
-    android:recognitionService=".VortexVoiceInteractionService"
+    android:sessionService=".VortexAssistSessionService"
     android:supportsAssist="true"
     android:supportsLaunchVoiceAssistFromKeyguard="true"
     android:supportsLocalInteraction="true" />

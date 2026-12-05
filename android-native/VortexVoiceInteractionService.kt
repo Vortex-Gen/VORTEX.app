@@ -82,6 +82,7 @@ class VortexVoiceInteractionService : VoiceInteractionService() {
             } else {
                 startService(floatingIntent)
             }
+            emitSystemAssistEvent()
             Log.i("VortexVoiceService", "Successfully routed activation to VortexFloatingService")
         } catch (e: Exception) {
             Log.e("VortexVoiceService", "Exception routing to floating service: ${e.message}")
@@ -118,5 +119,23 @@ class VortexVoiceInteractionService : VoiceInteractionService() {
         } catch (e: Exception) {
             Log.e("VortexVoiceInteractionService", "Error in onDestroy: ${e.message}")
         }
+    }
+
+    private fun emitSystemAssistEvent() {
+        try {
+            val reactApp = application as? com.facebook.react.ReactApplication ?: return
+            val ctx = reactApp.reactNativeHost.reactInstanceManager.currentReactContext ?: return
+            if (ctx.hasActiveReactInstance()) {
+                val treeJson = VortexAccessibilityService.instance?.captureHierarchyJson() ?: "{}"
+                val parsed = org.json.JSONObject(treeJson)
+                val map = com.facebook.react.bridge.Arguments.createMap().apply {
+                    putString("packageName", parsed.optString("packageName", ""))
+                    putString("nodesJson", parsed.optJSONArray("nodes")?.toString() ?: "[]")
+                    putBoolean("autoListen", true)
+                }
+                ctx.getJSModule(com.facebook.react.modules.core.DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                    .emit("VORTEX_SYSTEM_ASSIST_TRIGGERED", map)
+            }
+        } catch (_: Exception) {}
     }
 }

@@ -368,7 +368,7 @@ class VortexFloatingService : Service() {
         val chipsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        val chipLabels = listOf("Read Screen", "Doubt Lens", "Optimize RAM", "Toggle Torch", "Toggle Wi-Fi", "Open Chat", "Copy", "Inject")
+        val chipLabels = listOf("Voice", "Read Screen", "Doubt Lens", "Optimize RAM", "Toggle Torch", "Toggle Wi-Fi", "Open Chat", "Copy", "Inject")
         for (label in chipLabels) {
             val chip = TextView(this).apply {
                 text = label
@@ -497,10 +497,15 @@ class VortexFloatingService : Service() {
                 clipboard.setPrimaryClip(clip)
                 statusBadgeView?.text = "COPIED"
             }
+            "Voice" -> {
+                statusBadgeView?.text = "LISTENING"
+                emitOrbActionEvent("VOICE_CAPTURE", "")
+            }
             "Read Screen" -> {
                 statusBadgeView?.text = "READING SCREEN"
                 val tree = VortexAccessibilityService.instance?.captureHierarchyJson() ?: "{}"
                 emitJsOverlayEvent("READ_SCREEN", tree)
+                emitOrbActionEvent("SILENT_SCAN", tree)
             }
             "Doubt Lens" -> {
                 statusBadgeView?.text = "SOLVING SCREEN"
@@ -633,5 +638,20 @@ class VortexFloatingService : Service() {
                 canvas.drawRoundRect(rect, gap / 2f, gap / 2f, barPaint)
             }
         }
+    }
+
+    private fun emitOrbActionEvent(action: String, payload: String) {
+        try {
+            val reactApp = application as? ReactApplication ?: return
+            val ctx = reactApp.reactNativeHost.reactInstanceManager.currentReactContext ?: return
+            if (ctx.hasActiveReactInstance()) {
+                val map = Arguments.createMap().apply {
+                    putString("action", action)
+                    putString("payload", payload)
+                }
+                ctx.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                    .emit("VORTEX_ORB_ACTION", map)
+            }
+        } catch (_: Exception) {}
     }
 }

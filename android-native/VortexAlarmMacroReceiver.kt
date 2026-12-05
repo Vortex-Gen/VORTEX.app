@@ -59,6 +59,12 @@ class VortexAlarmMacroReceiver : BroadcastReceiver() {
                 rescheduleNextMatchingDay(context, macroId, payload, alarmHour, alarmMinute, daysMask)
             }
 
+            val payloadObj = try { org.json.JSONObject(payload) } catch (_: Exception) { org.json.JSONObject() }
+            val ringAlarm = payloadObj.optBoolean("ringAlarm", false)
+            if (ringAlarm) {
+                triggerRealAlarmAlert(context, payloadObj.optString("label", macroName))
+            }
+
             val eventData = JSONObject().apply {
                 put("macroId", macroId)
                 put("macroName", macroName)
@@ -240,5 +246,59 @@ class VortexAlarmMacroReceiver : BroadcastReceiver() {
                 am.setExact(android.app.AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
             }
         } catch (_: Exception) {}
+    }
+
+    private fun triggerRealAlarmAlert(context: Context, label: String) {
+        try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                val ch = android.app.NotificationChannel(
+                    "vortex_alarm_ring",
+                    "VORTEX Alarms",
+                    android.app.NotificationManager.IMPORTANCE_HIGH
+                )
+                nm.createNotificationChannel(ch)
+            }
+            val notif = androidx.core.app.NotificationCompat.Builder(context, "vortex_alarm_ring")
+                .setContentTitle("VORTEX Alarm")
+                .setContentText(label)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .build()
+            nm.notify((System.currentTimeMillis() % 10000).toInt() + 6000, notif)
+
+            val alarmUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM)
+                ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+            val ringtone = android.media.RingtoneManager.getRingtone(context, alarmUri)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
+                ringtone?.audioAttributes = android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            }
+            ringtone?.play()
+
+            val vibrator = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+            }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                vibrator?.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 600, 300, 600), -1))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator?.vibrate(1200L)
+            }
+
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                try {
+                    if (ringtone?.isPlaying == true) ringtone.stop()
+                } catch (_: Exception) {}
+            }, 12000L)
+        } catch (e: Exception) {
+            android.util.Log.e("VortexAlarmMacro", "Failed to ring alarm alert", e)
+        }
     }
 }
