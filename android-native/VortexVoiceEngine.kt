@@ -10,6 +10,7 @@ import android.media.MediaRecorder
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.util.Log
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -59,17 +60,6 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
-    fun getVoiceEngineStatus(promise: Promise) {
-        val map = Arguments.createMap().apply {
-            putBoolean("isListening", isListening)
-            putBoolean("kwsReady", sherpaKwsInstance != null)
-            putBoolean("sttReady", sherpaSttInstance != null)
-            putBoolean("ttsReady", sherpaTtsInstance != null)
-        }
-        promise.resolve(map)
-    }
-
-    @ReactMethod
     fun flushAudioTrack() {
         Companion.flushPcm()
     }
@@ -87,6 +77,17 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun setLiveStreamingMode(enabled: Boolean, wakewordDir: String, sttDir: String) {
         Companion.setLivePcmStreaming(reactContext, enabled, wakewordDir, sttDir)
+    }
+
+    @ReactMethod
+    fun getVoiceEngineStatus(promise: Promise) {
+        val map = Arguments.createMap().apply {
+            putBoolean("isListening", isListening)
+            putBoolean("kwsReady", sherpaKwsInstance != null)
+            putBoolean("sttReady", sherpaSttInstance != null)
+            putBoolean("ttsReady", sherpaTtsInstance != null)
+        }
+        promise.resolve(map)
     }
 
     @ReactMethod
@@ -116,6 +117,37 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
             }
         }
 
+        private fun readProp(target: Any?, name: String): Any? {
+            if (target == null) return null
+            return try {
+                target.javaClass.getField(name).get(target)
+            } catch (_: Exception) {
+                try {
+                    val getter = "get" + name.replaceFirstChar { it.uppercase() }
+                    target.javaClass.getMethod(getter).invoke(target)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
+
+        private fun writeProp(target: Any?, name: String, value: Any) {
+            if (target == null) return
+            try {
+                target.javaClass.getField(name).set(target, value)
+            } catch (_: Exception) {
+                try {
+                    val setter = "set" + name.replaceFirstChar { it.uppercase() }
+                    val method = target.javaClass.methods.firstOrNull {
+                        it.name == setter && it.parameterTypes.size == 1
+                    }
+                    method?.invoke(target, value)
+                } catch (e: Exception) {
+                    Log.w("VortexVoiceEngine", "Reflection write failed for $name: ${e.message}")
+                }
+            }
+        }
+
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private var captureJob: Job? = null
         private var audioRecord: AudioRecord? = null
@@ -134,6 +166,7 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
                 startZeroBeepLoop(reactContext, wakewordDir, sttDir)
             }
         }
+
         @Volatile private var lastTriggerMs = 0L
 
         private var sherpaKwsInstance: Any? = null
@@ -142,6 +175,7 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
         private var sherpaSttStream: Any? = null
         private var sherpaTtsInstance: Any? = null
         private var audioTrack: AudioTrack? = null
+        private var currentTrackRate = 24000
         private var systemTts: TextToSpeech? = null
         private var systemTtsInitDeferred: CompletableDeferred<Boolean>? = null
 
@@ -169,37 +203,6 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
             }
         }
 
-        private var currentTrackRate = 24000
-
-        private fun readProp(target: Any, name: String): Any? {
-            return try {
-                target.javaClass.getField(name).get(target)
-            } catch (_: Exception) {
-                try {
-                    val getter = "get" + name.replaceFirstChar { it.uppercase() }
-                    target.javaClass.getMethod(getter).invoke(target)
-                } catch (_: Exception) {
-                    null
-                }
-            }
-        }
-
-        private fun writeProp(target: Any, name: String, value: Any) {
-            try {
-                target.javaClass.getField(name).set(target, value)
-            } catch (_: Exception) {
-                try {
-                    val setter = "set" + name.replaceFirstChar { it.uppercase() }
-                    val method = target.javaClass.methods.firstOrNull {
-                        it.name == setter && it.parameterTypes.size == 1
-                    }
-                    method?.invoke(target, value)
-                } catch (e: Exception) {
-                    android.util.Log.w("VortexVoiceEngine", "Reflection write failed for $name: ${e.message}")
-                }
-            }
-        }
-
         fun playPcm(base64: String, rate: Int = 24000) {
             try {
                 val data = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
@@ -207,7 +210,8 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
                     try {
                         audioTrack?.stop()
                         audioTrack?.release()
-                    } catch (_: Exception) {}
+                    } catch (_: Exception) {
+                    }
                     currentTrackRate = rate
                     val minBuf = AudioTrack.getMinBufferSize(
                         rate,
@@ -252,17 +256,6 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
             return ""
         }
 
-        private fun scanFileExact(dir: File, name: String): String {
-            if (!dir.exists() || !dir.isDirectory) return ""
-            val target = File(dir, name)
-            if (target.exists()) return target.absolutePath
-            val list = dir.listFiles() ?: return ""
-            for (f in list) {
-                if (f.name.equals(name, ignoreCase = true)) return f.absolutePath
-            }
-            return ""
-        }
-
         private fun initSherpaReflection(wakewordDir: String, sttDir: String) {
             try {
                 val kwsConfigCls = Class.forName("com.k2fsa.sherpa.onnx.KeywordSpotterConfig")
@@ -270,24 +263,21 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
                 val kwsDirFile = File(wakewordDir)
                 if (kwsDirFile.exists() && kwsDirFile.isDirectory) {
                     val cfg = kwsConfigCls.getDeclaredConstructor().newInstance()
-                    val modelCfg = readProp(cfg, "modelConfig")
+                    val kwsModelCfg = readProp(cfg, "modelConfig")
+                    val kwsTransducer = readProp(kwsModelCfg, "transducer")
                     val enc = scanDirForFile(kwsDirFile, "encoder")
                     val dec = scanDirForFile(kwsDirFile, "decoder")
                     val joi = scanDirForFile(kwsDirFile, "joiner")
                     val tok = scanDirForFile(kwsDirFile, "tokens")
                     val kwFile = scanDirForFile(kwsDirFile, "keywords")
 
-                    val modelCfg = readProp(cfg, "modelConfig")
-                    val transducer = modelCfg?.let { readProp(it, "transducer") }
-                    if (transducer != null) {
-                        if (enc.isNotEmpty()) writeProp(transducer, "encoder", enc)
-                        if (dec.isNotEmpty()) writeProp(transducer, "decoder", dec)
-                        if (joi.isNotEmpty()) writeProp(transducer, "joiner", joi)
-                    }
-                    if (modelCfg != null && tok.isNotEmpty()) writeProp(modelCfg, "tokens", tok)
+                    if (enc.isNotEmpty()) writeProp(kwsTransducer, "encoder", enc)
+                    if (dec.isNotEmpty()) writeProp(kwsTransducer, "decoder", dec)
+                    if (joi.isNotEmpty()) writeProp(kwsTransducer, "joiner", joi)
+                    if (tok.isNotEmpty()) writeProp(kwsModelCfg, "tokens", tok)
                     if (kwFile.isNotEmpty()) writeProp(cfg, "keywordsFile", kwFile)
                     writeProp(cfg, "maxActivePaths", 4)
-                    
+
                     sherpaKwsInstance = instantiateSherpa(kwsCls, kwsConfigCls, cfg)
                     if (sherpaKwsInstance != null) {
                         sherpaKwsStream = kwsCls.getMethod("createStream").invoke(sherpaKwsInstance)
@@ -304,19 +294,18 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
                 val sttDirFile = File(sttDir)
                 if (sttDirFile.exists() && sttDirFile.isDirectory) {
                     val cfg = sttConfigCls.getDeclaredConstructor().newInstance()
-                    val modelCfg = readProp(cfg, "modelConfig")
+                    val sttModelCfg = readProp(cfg, "modelConfig")
+                    val sttTransducer = readProp(sttModelCfg, "transducer")
                     val enc = scanDirForFile(sttDirFile, "encoder")
                     val dec = scanDirForFile(sttDirFile, "decoder")
                     val joi = scanDirForFile(sttDirFile, "joiner")
                     val tok = scanDirForFile(sttDirFile, "tokens")
 
-                    readProp(modelCfg, "transducer").let { t ->
-                        if (enc.isNotEmpty()) writeProp(t, "encoder", enc)
-                        if (dec.isNotEmpty()) writeProp(t, "decoder", dec)
-                        if (joi.isNotEmpty()) writeProp(t, "joiner", joi)
-                    }
-                    if (tok.isNotEmpty()) writeProp(modelCfg, "tokens", tok)
-                    
+                    if (enc.isNotEmpty()) writeProp(sttTransducer, "encoder", enc)
+                    if (dec.isNotEmpty()) writeProp(sttTransducer, "decoder", dec)
+                    if (joi.isNotEmpty()) writeProp(sttTransducer, "joiner", joi)
+                    if (tok.isNotEmpty()) writeProp(sttModelCfg, "tokens", tok)
+
                     sherpaSttInstance = instantiateSherpa(sttCls, sttConfigCls, cfg)
                     if (sherpaSttInstance != null) {
                         sherpaSttStream = sttCls.getMethod("createStream").invoke(sherpaSttInstance)
@@ -326,23 +315,23 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
                 sherpaSttInstance = null
                 sherpaSttStream = null
             }
-            
+
             try {
-                val ttsDir = File(wakewordDir).parentFile?.let { File(it, "tts") } ?: File(sttDir).parentFile?.let { File(it, "tts") }
+                val ttsDir = File(wakewordDir).parentFile?.let { File(it, "tts") }
+                    ?: File(sttDir).parentFile?.let { File(it, "tts") }
                 if (ttsDir?.exists() == true) {
                     val ttsConfigCls = Class.forName("com.k2fsa.sherpa.onnx.OfflineTtsConfig")
                     val ttsCls = Class.forName("com.k2fsa.sherpa.onnx.OfflineTts")
                     val cfg = ttsConfigCls.getDeclaredConstructor().newInstance()
-                    val modelField = cfg.javaClass.getField("model")
-                    val modelObj = modelField.get(cfg)
-                    val vits = readProp(modelObj, "vits")
+                    val ttsModelObj = readProp(cfg, "model")
+                    val ttsVits = readProp(ttsModelObj, "vits")
                     val modelFile = scanDirForFile(ttsDir, "lessac").ifEmpty { scanDirForFile(ttsDir, ".onnx", false) }
                     val tokensFile = scanDirForFile(ttsDir, "tokens")
                     val espeakDir = File(ttsDir, "espeak-ng-data")
 
-                    if (modelFile.isNotEmpty()) writeProp(vits, "model", modelFile)
-                    if (tokensFile.isNotEmpty()) writeProp(vits, "tokens", tokensFile)
-                    if (espeakDir.exists()) writeProp(vits, "dataDir", espeakDir.absolutePath)
+                    if (modelFile.isNotEmpty()) writeProp(ttsVits, "model", modelFile)
+                    if (tokensFile.isNotEmpty()) writeProp(ttsVits, "tokens", tokensFile)
+                    if (espeakDir.exists()) writeProp(ttsVits, "dataDir", espeakDir.absolutePath)
 
                     sherpaTtsInstance = instantiateSherpa(ttsCls, ttsConfigCls, cfg)
                 }
@@ -523,13 +512,18 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
 
             if (sherpaTtsInstance != null) {
                 try {
-                    val generateMethod = sherpaTtsInstance!!.javaClass.getMethod("generate", String::class.java, Int::class.javaPrimitiveType, Float::class.javaPrimitiveType)
+                    val generateMethod = sherpaTtsInstance!!.javaClass.getMethod(
+                        "generate",
+                        String::class.java,
+                        Int::class.javaPrimitiveType,
+                        Float::class.javaPrimitiveType
+                    )
                     val ttsRes = generateMethod.invoke(sherpaTtsInstance, text, 0, 1.0f)
                     val samples = ttsRes?.javaClass?.getField("samples")?.get(ttsRes) as? FloatArray
                     if (samples != null && samples.isNotEmpty()) {
                         val pcm = ShortArray(samples.size)
                         for (i in samples.indices) pcm[i] = (samples[i] * 32767).toInt().toShort()
-                        
+
                         val raf = java.io.RandomAccessFile(outFile, "rw")
                         raf.setLength(0)
                         raf.writeBytes("RIFF")
@@ -549,13 +543,15 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
                         raf.close()
                         if (outFile.exists() && outFile.length() > 44L) return outFile.absolutePath
                     }
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                }
             }
 
             initSystemTts(context)
             try {
                 systemTtsInitDeferred?.await()
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
 
             if (systemTts == null) return ""
 

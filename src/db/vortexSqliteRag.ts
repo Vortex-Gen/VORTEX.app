@@ -143,7 +143,7 @@ export async function getVortexDatabase(): Promise<SQLite.SQLiteDatabase> {
       totalFilesIndexed INTEGER NOT NULL,
       sqliteDbPath TEXT NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS sqlite_rag_records (
+    CREATE TABLE IF NOT EXISTS vortex_rag_records (
       id TEXT PRIMARY KEY NOT NULL,
       projectId TEXT NOT NULL,
       chunkIndex INTEGER NOT NULL,
@@ -298,7 +298,7 @@ export async function insertRagRecord(projectId: string, record: SqliteRagRecord
   const db = await getVortexDatabase();
   const blob = embeddingVector ? new Uint8Array(embeddingVector.buffer) : null;
   await db.runAsync(
-    'INSERT OR REPLACE INTO sqlite_rag_records (id, projectId, chunkIndex, sourceUri, sourceTitle, content, embeddingBlob, embeddingJson, tokenCount, lastIndexedAt, checksum) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
+    'INSERT OR REPLACE INTO vortex_rag_records (id, projectId, chunkIndex, sourceUri, sourceTitle, content, embeddingBlob, embeddingJson, tokenCount, lastIndexedAt, checksum) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
     record.id,
     projectId,
     record.chunkIndex,
@@ -315,7 +315,7 @@ export async function insertRagRecord(projectId: string, record: SqliteRagRecord
 
 export async function searchRagFts(projectId: string, query: string, limit = 10): Promise<SqliteRagRecord[]> {
   const db = await getVortexDatabase();
-  const rows = await db.getAllAsync<any>('SELECT * FROM sqlite_rag_records WHERE projectId = ? AND content LIKE ? LIMIT ?;', projectId, `%${query}%`, limit);
+  const rows = await db.getAllAsync<any>('SELECT * FROM vortex_rag_records WHERE projectId = ? AND content LIKE ? LIMIT ?;', projectId, `%${query}%`, limit);
   return rows.map((r) => ({
     id: r.id,
     chunkIndex: r.chunkIndex,
@@ -330,7 +330,7 @@ export async function searchRagFts(projectId: string, query: string, limit = 10)
 
 export async function searchRagVector(projectId: string, queryEmbedding: Float32Array, limit = 5): Promise<VectorSearchResult[]> {
   const db = await getVortexDatabase();
-  const rows = await db.getAllAsync<any>('SELECT * FROM sqlite_rag_records WHERE projectId = ? LIMIT 300;', projectId);
+  const rows = await db.getAllAsync<any>('SELECT * FROM vortex_rag_records WHERE projectId = ? LIMIT 300;', projectId);
   const scored: VectorSearchResult[] = rows.map((r) => {
     let sim = 0;
     let vec: Float32Array | null = null;
@@ -415,7 +415,7 @@ export async function getPendingPcSyncCount(): Promise<number> {
 export async function clearStaleRagRecords(projectId: string, activeChecksums: string[]): Promise<void> {
   const db = await getVortexDatabase();
   for (const cs of activeChecksums) {
-    await db.runAsync('DELETE FROM sqlite_rag_records WHERE projectId = ? AND checksum != ?;', projectId, cs);
+    await db.runAsync('DELETE FROM vortex_rag_records WHERE projectId = ? AND checksum != ?;', projectId, cs);
   }
 }
 
