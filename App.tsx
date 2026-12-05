@@ -1,6 +1,7 @@
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useState } from 'react';
 import { DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { VortexErrorBoundary } from './src/components/VortexErrorBoundary';
 import { VortexNavigationShell, WorkspaceId } from './src/components/VortexNavigationShell';
 import { logCrashToBlackbox } from './src/engines/vortexSelfEvolve';
@@ -127,22 +128,6 @@ export default function App() {
           }
           await PermissionsAndroid.requestMultiple(perms);
         }
-
-        await startNativeWakewordDaemon(
-          () => {},
-          async (transcript) => {
-            NativeModules.VortexBridge?.updateAssistantOverlay?.(transcript, 'THINKING');
-            const res = await generateVortexStream({
-              messages: [{ role: 'user', text: transcript }],
-              onToken: (acc) => {
-                NativeModules.VortexBridge?.updateAssistantOverlay?.(acc, 'STREAMING');
-              },
-            });
-            NativeModules.VortexBridge?.updateAssistantOverlay?.(res.text, 'DONE');
-            await persistOverlayExchange(transcript, res.text, res.modelUsed);
-            speakVortexResponse(res.text).catch(() => {});
-          }
-        ).catch(() => {});
       } catch (e: any) {
         if (mounted) setBootError(e?.message || 'Boot sequence error');
       }
@@ -252,7 +237,8 @@ export default function App() {
   }
 
   return (
-    <VortexErrorBoundary>
+    <SafeAreaProvider>
+      <VortexErrorBoundary>
       <StatusBar style="light" backgroundColor="#000000" />
       <VortexNavigationShell
         activeWorkspace={workspace}
@@ -279,6 +265,7 @@ export default function App() {
         {workspace === 'VAULT' ? <VortexSettingsVaultScreen /> : null}
       </VortexNavigationShell>
     </VortexErrorBoundary>
+    </SafeAreaProvider>
   );
 }
 

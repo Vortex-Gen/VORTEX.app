@@ -37,7 +37,8 @@ class VortexMemoryGovernor {
 
     try {
       const stats = await NativeModules.VortexBridge?.getSystemTelemetry?.();
-      if (stats && typeof stats.availMemMb === 'number' && stats.availMemMb < 680) {
+      const minRequiredMb = owner === 'LLM_GGUF' ? 1050 : 680;
+      if (stats && typeof stats.availMemMb === 'number' && stats.availMemMb < minRequiredMb) {
         await this.releaseAllHeavyModels();
         return false;
       }

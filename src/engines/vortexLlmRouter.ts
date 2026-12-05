@@ -303,9 +303,10 @@ async function runOfflineQwenGguf(
       model: assets.qwenModelPath,
       use_mmap: true,
       use_mlock: false,
-      n_ctx: 2048,
-      n_batch: 256,
-      n_threads: 6,
+      n_ctx: 1024,
+      n_batch: 128,
+      n_threads: 4,
+      n_gpu_layers: 0,
     });
   }
 

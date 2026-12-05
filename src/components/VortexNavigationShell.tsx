@@ -15,13 +15,13 @@ import React, { useState } from 'react';
 import {
   Modal,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ContextProfileMode } from '../engines/vortexAutomationWatchers';
 import { ChatThread } from '../db/vortexSqliteRag';
 
@@ -70,7 +70,7 @@ export const VortexNavigationShell: React.FC<Props> = ({
   const currentWsObj = WORKSPACES.find((w) => w.id === activeWorkspace) || WORKSPACES[0];
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <View style={styles.topBar}>
         <Pressable onPress={() => setDrawerOpen(true)} style={styles.menuBtn}>
           <Menu size={22} color="#F8FAFC" />

@@ -262,25 +262,27 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
                 val kwsCls = Class.forName("com.k2fsa.sherpa.onnx.KeywordSpotter")
                 val kwsDirFile = File(wakewordDir)
                 if (kwsDirFile.exists() && kwsDirFile.isDirectory) {
-                    val cfg = kwsConfigCls.getDeclaredConstructor().newInstance()
-                    val kwsModelCfg = readProp(cfg, "modelConfig")
-                    val kwsTransducer = readProp(kwsModelCfg, "transducer")
                     val enc = scanDirForFile(kwsDirFile, "encoder")
                     val dec = scanDirForFile(kwsDirFile, "decoder")
                     val joi = scanDirForFile(kwsDirFile, "joiner")
                     val tok = scanDirForFile(kwsDirFile, "tokens")
                     val kwFile = scanDirForFile(kwsDirFile, "keywords")
 
-                    if (enc.isNotEmpty()) writeProp(kwsTransducer, "encoder", enc)
-                    if (dec.isNotEmpty()) writeProp(kwsTransducer, "decoder", dec)
-                    if (joi.isNotEmpty()) writeProp(kwsTransducer, "joiner", joi)
-                    if (tok.isNotEmpty()) writeProp(kwsModelCfg, "tokens", tok)
-                    if (kwFile.isNotEmpty()) writeProp(cfg, "keywordsFile", kwFile)
-                    writeProp(cfg, "maxActivePaths", 4)
+                    if (enc.isNotEmpty() && dec.isNotEmpty() && joi.isNotEmpty() && tok.isNotEmpty() && kwFile.isNotEmpty()) {
+                        val cfg = kwsConfigCls.getDeclaredConstructor().newInstance()
+                        val kwsModelCfg = readProp(cfg, "modelConfig")
+                        val kwsTransducer = readProp(kwsModelCfg, "transducer")
+                        writeProp(kwsTransducer, "encoder", enc)
+                        writeProp(kwsTransducer, "decoder", dec)
+                        writeProp(kwsTransducer, "joiner", joi)
+                        writeProp(kwsModelCfg, "tokens", tok)
+                        writeProp(cfg, "keywordsFile", kwFile)
+                        writeProp(cfg, "maxActivePaths", 4)
 
-                    sherpaKwsInstance = instantiateSherpa(kwsCls, kwsConfigCls, cfg)
-                    if (sherpaKwsInstance != null) {
-                        sherpaKwsStream = kwsCls.getMethod("createStream").invoke(sherpaKwsInstance)
+                        sherpaKwsInstance = instantiateSherpa(kwsCls, kwsConfigCls, cfg)
+                        if (sherpaKwsInstance != null) {
+                            sherpaKwsStream = kwsCls.getMethod("createStream").invoke(sherpaKwsInstance)
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -293,22 +295,24 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
                 val sttCls = Class.forName("com.k2fsa.sherpa.onnx.OnlineRecognizer")
                 val sttDirFile = File(sttDir)
                 if (sttDirFile.exists() && sttDirFile.isDirectory) {
-                    val cfg = sttConfigCls.getDeclaredConstructor().newInstance()
-                    val sttModelCfg = readProp(cfg, "modelConfig")
-                    val sttTransducer = readProp(sttModelCfg, "transducer")
                     val enc = scanDirForFile(sttDirFile, "encoder")
                     val dec = scanDirForFile(sttDirFile, "decoder")
                     val joi = scanDirForFile(sttDirFile, "joiner")
                     val tok = scanDirForFile(sttDirFile, "tokens")
 
-                    if (enc.isNotEmpty()) writeProp(sttTransducer, "encoder", enc)
-                    if (dec.isNotEmpty()) writeProp(sttTransducer, "decoder", dec)
-                    if (joi.isNotEmpty()) writeProp(sttTransducer, "joiner", joi)
-                    if (tok.isNotEmpty()) writeProp(sttModelCfg, "tokens", tok)
+                    if (enc.isNotEmpty() && dec.isNotEmpty() && joi.isNotEmpty() && tok.isNotEmpty()) {
+                        val cfg = sttConfigCls.getDeclaredConstructor().newInstance()
+                        val sttModelCfg = readProp(cfg, "modelConfig")
+                        val sttTransducer = readProp(sttModelCfg, "transducer")
+                        writeProp(sttTransducer, "encoder", enc)
+                        writeProp(sttTransducer, "decoder", dec)
+                        writeProp(sttTransducer, "joiner", joi)
+                        writeProp(sttModelCfg, "tokens", tok)
 
-                    sherpaSttInstance = instantiateSherpa(sttCls, sttConfigCls, cfg)
-                    if (sherpaSttInstance != null) {
-                        sherpaSttStream = sttCls.getMethod("createStream").invoke(sherpaSttInstance)
+                        sherpaSttInstance = instantiateSherpa(sttCls, sttConfigCls, cfg)
+                        if (sherpaSttInstance != null) {
+                            sherpaSttStream = sttCls.getMethod("createStream").invoke(sherpaSttInstance)
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -320,20 +324,22 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
                 val ttsDir = File(wakewordDir).parentFile?.let { File(it, "tts") }
                     ?: File(sttDir).parentFile?.let { File(it, "tts") }
                 if (ttsDir?.exists() == true) {
-                    val ttsConfigCls = Class.forName("com.k2fsa.sherpa.onnx.OfflineTtsConfig")
-                    val ttsCls = Class.forName("com.k2fsa.sherpa.onnx.OfflineTts")
-                    val cfg = ttsConfigCls.getDeclaredConstructor().newInstance()
-                    val ttsModelObj = readProp(cfg, "model")
-                    val ttsVits = readProp(ttsModelObj, "vits")
                     val modelFile = scanDirForFile(ttsDir, "lessac").ifEmpty { scanDirForFile(ttsDir, ".onnx", false) }
                     val tokensFile = scanDirForFile(ttsDir, "tokens")
                     val espeakDir = File(ttsDir, "espeak-ng-data")
 
-                    if (modelFile.isNotEmpty()) writeProp(ttsVits, "model", modelFile)
-                    if (tokensFile.isNotEmpty()) writeProp(ttsVits, "tokens", tokensFile)
-                    if (espeakDir.exists()) writeProp(ttsVits, "dataDir", espeakDir.absolutePath)
+                    if (modelFile.isNotEmpty() && tokensFile.isNotEmpty()) {
+                        val ttsConfigCls = Class.forName("com.k2fsa.sherpa.onnx.OfflineTtsConfig")
+                        val ttsCls = Class.forName("com.k2fsa.sherpa.onnx.OfflineTts")
+                        val cfg = ttsConfigCls.getDeclaredConstructor().newInstance()
+                        val ttsModelObj = readProp(cfg, "model")
+                        val ttsVits = readProp(ttsModelObj, "vits")
+                        writeProp(ttsVits, "model", modelFile)
+                        writeProp(ttsVits, "tokens", tokensFile)
+                        if (espeakDir.exists()) writeProp(ttsVits, "dataDir", espeakDir.absolutePath)
 
-                    sherpaTtsInstance = instantiateSherpa(ttsCls, ttsConfigCls, cfg)
+                        sherpaTtsInstance = instantiateSherpa(ttsCls, ttsConfigCls, cfg)
+                    }
                 }
             } catch (_: Exception) {
                 sherpaTtsInstance = null
