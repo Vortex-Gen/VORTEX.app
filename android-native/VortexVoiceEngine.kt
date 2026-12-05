@@ -81,6 +81,20 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
     }
 
     companion object {
+        private fun instantiateSherpa(cls: Class<*>, cfgCls: Class<*>, cfg: Any): Any? {
+            return try {
+                cls.getConstructor(cfgCls).newInstance(cfg)
+            } catch (_: NoSuchMethodException) {
+                try {
+                    cls.getConstructor(android.content.res.AssetManager::class.java, cfgCls).newInstance(null, cfg)
+                } catch (_: Exception) {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private var captureJob: Job? = null
         private var audioRecord: AudioRecord? = null
@@ -199,8 +213,10 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
                     if (kwFile.isNotEmpty()) cfg.javaClass.getField("keywordsFile").set(cfg, kwFile)
                     cfg.javaClass.getField("maxActivePaths").set(cfg, 4)
                     
-                    sherpaKwsInstance = kwsCls.getConstructor(kwsConfigCls).newInstance(cfg)
-                    sherpaKwsStream = kwsCls.getMethod("createStream").invoke(sherpaKwsInstance)
+                    sherpaKwsInstance = instantiateSherpa(kwsCls, kwsConfigCls, cfg)
+                    if (sherpaKwsInstance != null) {
+                        sherpaKwsStream = kwsCls.getMethod("createStream").invoke(sherpaKwsInstance)
+                    }
                 }
             } catch (_: Exception) {
                 sherpaKwsInstance = null
@@ -226,8 +242,10 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
                     }
                     if (tok.isNotEmpty()) modelCfg.javaClass.getField("tokens").set(modelCfg, tok)
                     
-                    sherpaSttInstance = sttCls.getConstructor(sttConfigCls).newInstance(cfg)
-                    sherpaSttStream = sttCls.getMethod("createStream").invoke(sherpaSttInstance)
+                    sherpaSttInstance = instantiateSherpa(sttCls, sttConfigCls, cfg)
+                    if (sherpaSttInstance != null) {
+                        sherpaSttStream = sttCls.getMethod("createStream").invoke(sherpaSttInstance)
+                    }
                 }
             } catch (_: Exception) {
                 sherpaSttInstance = null
@@ -251,7 +269,7 @@ class VortexVoiceEngine(private val reactContext: ReactApplicationContext) :
                     if (tokensFile.isNotEmpty()) vits.javaClass.getField("tokens").set(vits, tokensFile)
                     if (espeakDir.exists()) vits.javaClass.getField("dataDir").set(vits, espeakDir.absolutePath)
 
-                    sherpaTtsInstance = ttsCls.getConstructor(ttsConfigCls).newInstance(cfg)
+                    sherpaTtsInstance = instantiateSherpa(ttsCls, ttsConfigCls, cfg)
                 }
             } catch (_: Exception) {
                 sherpaTtsInstance = null

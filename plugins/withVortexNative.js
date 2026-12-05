@@ -187,6 +187,7 @@ const withVortexManifest = (config) => {
           'android:name': '.VortexHeadlessTaskService',
           'android:enabled': 'true',
           'android:exported': 'false',
+          'android:foregroundServiceType': 'dataSync',
         },
       },
       {

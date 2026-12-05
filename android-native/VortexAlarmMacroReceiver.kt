@@ -118,8 +118,7 @@ class VortexAlarmMacroReceiver : BroadcastReceiver() {
 
     private fun checkSystemHealth(context: Context): Boolean {
         return try {
-            val activityManager = context.getSystemService(Context.USER_SERVICE) as? ActivityManager 
-                ?: context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
             
             val memInfo = ActivityManager.MemoryInfo()
             activityManager?.getMemoryInfo(memInfo)

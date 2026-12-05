@@ -29,6 +29,9 @@ export default function App() {
   const [workspace, setWorkspace] = useState<WorkspaceId>('CHAT');
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string>('default_main_thread');
+  useEffect(() => {
+    useVortexStore.getState().setActiveThread?.(activeThreadId);
+  }, [activeThreadId]);
   const [freeRamMb, setFreeRamMb] = useState<number>(1800);
   const [profileMode, setProfileMode] = useState<ContextProfileMode>('BALANCED');
   const [uiFont, setUiFont] = useState<string | undefined>(undefined);
@@ -58,6 +61,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const navSub = DeviceEventEmitter.addListener('VORTEX_NAVIGATE_WORKSPACE', (evt: { workspace?: WorkspaceId }) => {
+      if (evt?.workspace) setWorkspace(evt.workspace);
+    });
     let mounted = true;
     vortexMacroScheduler.start();
     const g = globalThis as any;
@@ -169,6 +175,7 @@ export default function App() {
     }, 5000);
 
     return () => {
+      navSub.remove();
       mounted = false;
       vortexMacroScheduler.stop();
       overlaySub.remove();

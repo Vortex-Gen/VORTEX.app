@@ -3,7 +3,7 @@ import {
   EmitterSubscription,
   NativeModules,
 } from 'react-native';
-import { storeCapturedNotification } from '../db/vortexSqliteRag';
+import { insertMessage, storeCapturedNotification } from '../db/vortexSqliteRag';
 import {
   useVortexStore,
 } from '../store/useVortexStore';
@@ -268,6 +268,7 @@ class VortexMacroScheduler {
 
     if (upperCmd.includes('AUDIO_VIVA')) {
       store.setActiveScreen('study_notebooks');
+    DeviceEventEmitter.emit('VORTEX_NAVIGATE_WORKSPACE', { workspace: 'LEARNING_STUDIO' });
       results.push('CSE Audio Viva briefing active');
     }
 
@@ -304,6 +305,7 @@ class VortexMacroScheduler {
 
     if (action === 'VOICE_CAPTURE') {
       store.setActiveScreen('voice_live');
+    DeviceEventEmitter.emit('VORTEX_NAVIGATE_WORKSPACE', { workspace: 'CHAT' });
       if (typeof vortexVoiceWakeword.initializeWakeword === 'function') {
         await vortexVoiceWakeword.initializeWakeword();
       }
@@ -381,6 +383,7 @@ class VortexMacroScheduler {
   private async handleSystemAssistTrigger(event: any): Promise<void> {
     const store = useVortexStore.getState() as any;
     store.setActiveScreen('voice_live');
+    DeviceEventEmitter.emit('VORTEX_NAVIGATE_WORKSPACE', { workspace: 'CHAT' });
 
     const pkg = String(event?.packageName || '');
     const nodesJson = String(event?.nodesJson || '[]');
@@ -417,21 +420,28 @@ class VortexMacroScheduler {
 
   private postSystemBubbleToActiveChat(content: string): void {
     const store = useVortexStore.getState() as any;
-    const threadId = store.activeThreadId || 'default_thread';
-    if (!threadId) return;
-
+    const threadId = store.activeThreadId || 'default_main_thread';
+    const now = Date.now();
     const msg: ChatMessage = {
-      id: `sys_${Date.now()}_${Math.floor(Math.random() * 999)}`,
+      id: `sys_${now}_${Math.floor(Math.random() * 999)}`,
       threadId,
       role: 'assistant',
       content,
-      timestamp: Date.now(),
+      timestamp: now,
+      createdAt: now,
       modelUsed: 'gemini-3.5-flash-lite' as ModelProvider,
       status: 'complete',
     };
     if (typeof store.appendMessage === 'function') {
       store.appendMessage(threadId, msg);
     }
+    void insertMessage({
+      ...msg,
+      createdAt: now,
+      citationsJson: '[]',
+    }).then(() => {
+      DeviceEventEmitter.emit('VORTEX_THREAD_UPDATED', { threadId });
+    }).catch(() => {});
   }
 }
 

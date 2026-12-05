@@ -106,10 +106,11 @@ class VortexAccessibilityService : AccessibilityService() {
                     put("desc", desc)
                     put("clickable", node.isClickable)
                     put("editable", node.isEditable)
+                    put("scrollable", node.isScrollable)
+                    put("focused", node.isFocused)
                     put("centerX", rect.centerX())
                     put("centerY", rect.centerY())
-                    val bounds = JSONArray().put(rect.left).put(rect.top).put(rect.right).put(rect.bottom)
-                    put("bounds", bounds)
+                    put("bounds", "${rect.left},${rect.top},${rect.right},${rect.bottom}")
                 }
                 out.put(obj)
             }
@@ -191,8 +192,16 @@ class VortexAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
-    fun findAndTapByAnchorOrCoords(viewId: String, textAnchor: String, normX: Float, normY: Float): Boolean {
-        val root = rootInActiveWindow ?: return dispatchBezierTap(normX * resources.displayMetrics.widthPixels, normY * resources.displayMetrics.heightPixels)
+    fun findAndTapByAnchorOrCoords(
+        viewId: String,
+        textAnchor: String,
+        normX: Float,
+        normY: Float,
+        allowFallbackTap: Boolean = true
+    ): Boolean {
+        val root = rootInActiveWindow ?: return if (allowFallbackTap) {
+            dispatchBezierTap(normX * resources.displayMetrics.widthPixels, normY * resources.displayMetrics.heightPixels)
+        } else false
         val dm = resources.displayMetrics
         val foundNode = (if (viewId.isNotBlank()) findNodeByViewId(root, viewId) else null)
             ?: (if (textAnchor.isNotBlank()) findNodeByText(root, textAnchor) else null)
@@ -204,7 +213,7 @@ class VortexAccessibilityService : AccessibilityService() {
                 return dispatchBezierTap(rect.centerX().toFloat(), rect.centerY().toFloat())
             }
         }
-        return dispatchBezierTap(normX * dm.widthPixels, normY * dm.heightPixels)
+        return if (allowFallbackTap) dispatchBezierTap(normX * dm.widthPixels, normY * dm.heightPixels) else false
     }
 
     private fun findNodeByViewId(node: AccessibilityNodeInfo?, targetId: String): AccessibilityNodeInfo? {

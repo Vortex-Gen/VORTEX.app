@@ -4,6 +4,7 @@ import { Mic, Plus, Radio, Send, Volume2, VolumeX } from 'lucide-react-native';
 import { VortexPlusActionSheet } from '../components/VortexPlusActionSheet';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  DeviceEventEmitter,
   FlatList,
   KeyboardAvoidingView,
   NativeModules,
@@ -147,7 +148,13 @@ export const VortexChatScreen: React.FC<Props> = ({
 
   useEffect(() => {
     loadHistory();
-  }, [loadHistory]);
+    const sub = DeviceEventEmitter.addListener('VORTEX_THREAD_UPDATED', (evt: { threadId?: string }) => {
+      if (!evt?.threadId || evt.threadId === threadId) {
+        loadHistory();
+      }
+    });
+    return () => sub.remove();
+  }, [loadHistory, threadId]);
 
   const handleAttachDocument = async () => {
     try {

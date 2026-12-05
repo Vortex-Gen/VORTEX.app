@@ -136,7 +136,7 @@ class VortexBridgeModule(private val reactContext: ReactApplicationContext) :
     fun tapByTag(tag: String, promise: Promise) {
         try {
             val svc = VortexAccessibilityService.instance
-            val res = svc?.findAndTapByAnchorOrCoords(tag, "", 0.5f, 0.5f) ?: false
+            val res = svc?.findAndTapByAnchorOrCoords(tag, tag, 0.5f, 0.5f, false) ?: false
             promise.resolve(res)
         } catch (e: Exception) {
             promise.reject("TAP_TAG_ERR", e.message, e)
