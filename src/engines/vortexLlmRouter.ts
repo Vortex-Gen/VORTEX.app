@@ -366,6 +366,11 @@ export async function generateVortexImage(prompt: string, modelOverride?: string
           if (fileUri) {
             return fileUri;
           }
+        } else {
+          recordModelFailure(key, model, res.status);
+          if (res.status === 403 || res.status === 404 || res.status === 429) {
+            break;
+          }
         }
       } catch {}
     }

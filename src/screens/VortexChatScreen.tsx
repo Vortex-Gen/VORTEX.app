@@ -156,6 +156,12 @@ export const VortexChatScreen: React.FC<Props> = ({
     return () => sub.remove();
   }, [loadHistory, threadId]);
 
+  useEffect(() => {
+    return () => {
+      liveSessionRef.current?.disconnect();
+    };
+  }, []);
+
   const handleAttachDocument = async () => {
     try {
       const picked = await DocumentPicker.getDocumentAsync({

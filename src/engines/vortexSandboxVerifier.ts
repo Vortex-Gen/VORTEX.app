@@ -18,6 +18,27 @@ export function verifyCodeSandbox(filePath: string, rawCode: string): Verificati
     return { passed: false, errors, sanitizedCode: sanitized };
   }
 
+  if (filePath.endsWith('.html')) {
+    if (!/<html|<body|<!doctype|<div|<script/i.test(sanitized)) {
+      errors.push('INVALID_HTML_STRUCTURE');
+    }
+    const scriptMatches = sanitized.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi);
+    for (const m of scriptMatches) {
+      const jsBody = (m[1] || '').trim();
+      if (!jsBody) continue;
+      try {
+        new Function(jsBody);
+      } catch (e: any) {
+        errors.push(`HTML_SCRIPT_ERR:${e?.message || 'SYNTAX_ERROR'}`);
+      }
+    }
+    return {
+      passed: errors.length === 0,
+      errors,
+      sanitizedCode: sanitized,
+    };
+  }
+
   const stack: string[] = [];
   const pairs: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
   let inSingle = false;
@@ -26,9 +47,11 @@ export function verifyCodeSandbox(filePath: string, rawCode: string): Verificati
 
   for (let i = 0; i < sanitized.length; i++) {
     const ch = sanitized[i];
-    const prev = sanitized[i - 1];
+    const prev = sanitized[i - 1] || '';
+    const next = sanitized[i + 1] || '';
     if (prev === '\\') continue;
-    if (ch === "'" && !inDouble && !inTemplate) inSingle = !inSingle;
+    const isWordApostrophe = /[a-zA-Z]/.test(prev) && /[a-zA-Z]/.test(next);
+    if (ch === "'" && !isWordApostrophe && !inDouble && !inTemplate) inSingle = !inSingle;
     else if (ch === '"' && !inSingle && !inTemplate) inDouble = !inDouble;
     else if (ch === '`' && !inSingle && !inDouble) inTemplate = !inTemplate;
     if (inSingle || inDouble || inTemplate) continue;

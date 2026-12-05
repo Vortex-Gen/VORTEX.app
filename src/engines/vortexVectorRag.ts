@@ -82,11 +82,19 @@ export async function embedText384(text: string): Promise<Float32Array | null> {
       attentionMask[i] = inputIds[i] !== 0n ? 1n : 0n;
       tokenTypeIds[i] = 0n;
     }
-    const feeds: Record<string, any> = {
-      input_ids: new ort.Tensor('int64', inputIds, [1, seqLen]),
-      attention_mask: new ort.Tensor('int64', attentionMask, [1, seqLen]),
-      token_type_ids: new ort.Tensor('int64', tokenTypeIds, [1, seqLen]),
-    };
+    const expectedInputs: string[] = Array.isArray(ortSession.inputNames)
+      ? ortSession.inputNames
+      : ['input_ids', 'attention_mask'];
+    const feeds: Record<string, any> = {};
+    if (expectedInputs.includes('input_ids')) {
+      feeds.input_ids = new ort.Tensor('int64', inputIds, [1, seqLen]);
+    }
+    if (expectedInputs.includes('attention_mask')) {
+      feeds.attention_mask = new ort.Tensor('int64', attentionMask, [1, seqLen]);
+    }
+    if (expectedInputs.includes('token_type_ids')) {
+      feeds.token_type_ids = new ort.Tensor('int64', tokenTypeIds, [1, seqLen]);
+    }
     const results = await ortSession.run(feeds);
     const firstKey = Object.keys(results)[0];
     const data: Float32Array = results[firstKey].data;

@@ -21,10 +21,14 @@ import {
 export interface WorkflowMacroItem {
   id: string;
   name: string;
-  payloadJson: string;
+  payloadJson?: string;
+  trigger?: string;
   hour: number;
   minute: number;
   daysMask: number;
+  enabled?: boolean;
+  ringAlarm?: boolean;
+  command?: string;
 }
 
 export interface ExtendedVortexState {
@@ -559,12 +563,26 @@ export const useVortexStore = create<ExtendedVortexState>((set, get) => ({
     try {
       set((state) => {
         const existing = state.macros.findIndex((m) => m.id === macro.id);
-        const nextMacros = existing >= 0 
-          ? state.macros.map((m) => m.id === macro.id ? macro : m)
+        const nextMacros = existing >= 0
+          ? state.macros.map((m) => (m.id === macro.id ? macro : m))
           : [...state.macros, macro];
         AsyncStorage.setItem('vortex_persisted_macros_v5', JSON.stringify(nextMacros)).catch(() => {});
         return { macros: nextMacros };
       });
+      if (macro.enabled !== false && NativeModules.VortexBridge?.scheduleMacroAlarm) {
+        const payload = JSON.stringify({
+          command: macro.trigger || macro.command || macro.payloadJson || '',
+          label: macro.name || '',
+          ringAlarm: Boolean(macro.ringAlarm),
+        });
+        NativeModules.VortexBridge.scheduleMacroAlarm(
+          macro.id,
+          macro.hour || 0,
+          macro.minute || 0,
+          macro.daysMask || 0,
+          payload
+        ).catch(() => {});
+      }
     } catch (error) {
       console.error(error);
     }

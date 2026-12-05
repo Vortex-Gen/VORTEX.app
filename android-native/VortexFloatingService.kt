@@ -368,7 +368,7 @@ class VortexFloatingService : Service() {
         val chipsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        val chipLabels = listOf("Read Screen", "Optimize RAM", "Toggle Torch", "Toggle Wi-Fi", "Open Chat", "Copy", "Inject")
+        val chipLabels = listOf("Read Screen", "Doubt Lens", "Optimize RAM", "Toggle Torch", "Toggle Wi-Fi", "Open Chat", "Copy", "Inject")
         for (label in chipLabels) {
             val chip = TextView(this).apply {
                 text = label
@@ -409,6 +409,20 @@ class VortexFloatingService : Service() {
             background = null
             imeOptions = EditorInfo.IME_ACTION_SEND
             setSingleLine(true)
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEND) {
+                    val query = text.toString().trim()
+                    if (query.isNotEmpty()) {
+                        setText("")
+                        statusBadgeView?.text = "THINKING"
+                        streamBodyView?.text = query
+                        emitJsOverlayEvent("SUBMIT_QUERY", query)
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
         }
         val sendBtn = TextView(this).apply {
             text = "SEND"
@@ -487,6 +501,11 @@ class VortexFloatingService : Service() {
                 statusBadgeView?.text = "READING SCREEN"
                 val tree = VortexAccessibilityService.instance?.captureHierarchyJson() ?: "{}"
                 emitJsOverlayEvent("READ_SCREEN", tree)
+            }
+            "Doubt Lens" -> {
+                statusBadgeView?.text = "SOLVING SCREEN"
+                val tree = VortexAccessibilityService.instance?.captureHierarchyJson() ?: "{}"
+                emitJsOverlayEvent("DOUBT_LENS", tree)
             }
             "Optimize RAM" -> {
                 statusBadgeType("OPTIMIZING")

@@ -125,8 +125,8 @@ class VortexGhostAgent {
       this.safetyResolver = null;
     }
     const storeState = useVortexStore.getState() as any;
-    if (typeof storeState.haltGhostLoop === 'function') {
-      storeState.haltGhostLoop();
+    if (typeof storeState.resolveSafetyAction === 'function') {
+      storeState.resolveSafetyAction('halt');
     }
   }
 
@@ -208,7 +208,7 @@ class VortexGhostAgent {
   }
 
   private async replaySavedWorkflow(workflow: any): Promise<AgentExecutionResult> {
-    const steps = workflow.steps || [];
+    const steps = workflow.steps || workflow.tasks || [];
     let count = 0;
     for (const step of steps) {
       try {
@@ -330,6 +330,19 @@ class VortexGhostAgent {
           }
         } else if (decision.action === 'inject_text' && decision.text && VortexBridge?.injectText) {
           await VortexBridge.injectText(decision.text);
+        } else if (decision.action === 'swipe' && VortexBridge?.performAccessibilityAction) {
+          const dir = decision.swipeDirection || 'up';
+          const coords =
+            dir === 'down'
+              ? { x1: 0.5, y1: 0.25, x2: 0.5, y2: 0.8 }
+              : dir === 'left'
+              ? { x1: 0.85, y1: 0.5, x2: 0.15, y2: 0.5 }
+              : dir === 'right'
+              ? { x1: 0.15, y1: 0.5, x2: 0.85, y2: 0.5 }
+              : { x1: 0.5, y1: 0.8, x2: 0.5, y2: 0.2 };
+          await VortexBridge.performAccessibilityAction(JSON.stringify({ type: 'SWIPE', ...coords }));
+        } else if (decision.action === 'back' && VortexBridge?.performAccessibilityAction) {
+          await VortexBridge.performAccessibilityAction(JSON.stringify({ type: 'BACK' }));
         }
         await delayMs(800);
       } catch (_e) {

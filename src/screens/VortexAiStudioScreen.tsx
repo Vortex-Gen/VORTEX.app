@@ -138,6 +138,12 @@ export const VortexAiStudioScreen: React.FC = () => {
   const [newLayerColor, setNewLayerColor] = useState('#38BDF8');
   const loadedFontFamilies = useVortexStore((s) => s.loadedFontFamilies);
   const [selectedFontFamily, setSelectedFontFamily] = useState(loadedFontFamilies[0] || 'SpaceGrotesk');
+
+  useEffect(() => {
+    if (loadedFontFamilies.length > 0 && !loadedFontFamilies.includes(selectedFontFamily)) {
+      setSelectedFontFamily(loadedFontFamilies[0]);
+    }
+  }, [loadedFontFamilies, selectedFontFamily]);
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
 
   const [cutoutFeather, setCutoutFeather] = useState(0.45);
@@ -417,9 +423,13 @@ export const VortexAiStudioScreen: React.FC = () => {
     if (!workingUri) return;
     setBusyLabel('Rendering master file & .vortexedit recipe...');
     try {
+      const exportState: ImageEditState =
+        workingUri === sourceUri
+          ? editState
+          : { ...editState, rotation: 0, flipH: false, flipV: false, aspectRatio: 'FREE' };
       const rendered = await renderNonDestructivePipeline(
         workingUri,
-        editState,
+        exportState,
         exportFormat,
         0.94
       );

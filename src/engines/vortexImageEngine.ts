@@ -468,16 +468,27 @@ export async function inspectImageBinaryMetadata(uri: string): Promise<BinaryIma
   let format: BinaryImageMetadata['format'] = 'UNKNOWN';
 
   try {
-    const probe = await ImageManipulator.manipulateAsync(uri, [], {
-      compress: 1,
-      format: ImageManipulator.SaveFormat.PNG,
-    });
-    width = probe.width;
-    height = probe.height;
-    const lower = uri.toLowerCase();
-    if (lower.endsWith('.png')) format = 'PNG';
-    else if (lower.endsWith('.webp')) format = 'WEBP';
-    else format = 'JPEG';
+    const skData = await Skia.Data.fromURI(uri);
+    const skImg = Skia.Image.MakeImageFromEncoded(skData);
+    if (skImg) {
+      width = skImg.width();
+      height = skImg.height();
+      const lower = uri.toLowerCase();
+      if (lower.endsWith('.png')) format = 'PNG';
+      else if (lower.endsWith('.webp')) format = 'WEBP';
+      else format = 'JPEG';
+    } else {
+      const probe = await ImageManipulator.manipulateAsync(uri, [], {
+        compress: 1,
+        format: ImageManipulator.SaveFormat.PNG,
+      });
+      width = probe.width;
+      height = probe.height;
+      const lower = uri.toLowerCase();
+      if (lower.endsWith('.png')) format = 'PNG';
+      else if (lower.endsWith('.webp')) format = 'WEBP';
+      else format = 'JPEG';
+    }
   } catch {
     try {
       const b64Head = await FileSystem.readAsStringAsync(uri, {
@@ -529,7 +540,9 @@ export async function computeImageHistogram(uri: string): Promise<ImageHistogram
         alphaType: AlphaType.Unpremul,
       });
       if (pixels) {
-        for (let i = 0; i < pixels.length; i += 4) {
+        const totalPx = pixels.length / 4;
+        const stride = Math.max(1, Math.floor(totalPx / 4096)) * 4;
+        for (let i = 0; i < pixels.length; i += stride) {
           const r = pixels[i];
           const g = pixels[i + 1];
           const b = pixels[i + 2];
@@ -714,10 +727,26 @@ export async function renderNonDestructivePipeline(
           canvas.drawRect(Skia.XYWHRect(0, 0, rendered.width, rendered.height), vigPaint);
         }
 
+        if (state.grain > 0.02) {
+          const grainPaint = Skia.Paint();
+          grainPaint.setColor(Skia.Color('#FFFFFF'));
+          grainPaint.setAlphaf(Math.min(0.18, state.grain * 0.22));
+          const step = Math.max(4, Math.floor(Math.min(rendered.width, rendered.height) / 160));
+          for (let gx = 0; gx < rendered.width; gx += step * 2) {
+            for (let gy = 0; gy < rendered.height; gy += step * 2) {
+              if ((gx * 37 + gy * 17) % 11 < 3) {
+                canvas.drawRect(Skia.XYWHRect(gx, gy, 1.5, 1.5), grainPaint);
+              }
+            }
+          }
+        }
+
         if (state.layers.length > 0) {
           const fontMgr = Skia.FontMgr.System();
-          const typeface = fontMgr.matchFamilyStyle('sans-serif', { weight: 700, width: 5, slant: 0 });
           for (const lyr of state.layers) {
+            const typeface =
+              fontMgr.matchFamilyStyle(lyr.fontFamily || 'sans-serif', { weight: 700, width: 5, slant: 0 }) ||
+              fontMgr.matchFamilyStyle('sans-serif', { weight: 700, width: 5, slant: 0 });
             const scaledSize = Math.max(14, (lyr.fontSize / 290) * rendered.height);
             const skFont = typeface ? Skia.Font(typeface, scaledSize) : Skia.Font(undefined, scaledSize);
             const x = (lyr.xPercent / 100) * rendered.width;
@@ -727,7 +756,12 @@ export async function renderNonDestructivePipeline(
             const textPaint = Skia.Paint();
             textPaint.setColor(Skia.Color(lyr.color || '#38BDF8'));
             textPaint.setAlphaf(lyr.opacity ?? 0.95);
+            canvas.save();
+            if (lyr.rotationDeg) {
+              canvas.rotate(lyr.rotationDeg, x, y);
+            }
             canvas.drawText(lyr.text, x - textW / 2, y, textPaint, skFont);
+            canvas.restore();
           }
         }
 
