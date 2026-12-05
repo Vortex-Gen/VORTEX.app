@@ -130,7 +130,11 @@ export async function embedText384(text: string): Promise<Float32Array | null> {
     const firstKey = Object.keys(results)[0];
     const data: Float32Array = results[firstKey].data;
     const vec = new Float32Array(384);
-    const tokensCount = Math.max(1, Math.min(seqLen, text.split(/\s+/).length + 2));
+    let actualTokens = 0;
+    for (let i = 0; i < seqLen; i++) {
+      if (attentionMask[i] === 1n) actualTokens++;
+    }
+    const tokensCount = Math.max(1, actualTokens);
     for (let t = 0; t < tokensCount; t++) {
       const offset = t * 384;
       if (offset + 384 <= data.length) {

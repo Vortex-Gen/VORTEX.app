@@ -743,10 +743,21 @@ export async function renderNonDestructivePipeline(
 
         if (state.layers.length > 0) {
           const fontMgr = Skia.FontMgr.System();
+          const scannedAssets = await scanVortexAssets().catch(() => null);
           for (const lyr of state.layers) {
-            const typeface =
-              fontMgr.matchFamilyStyle(lyr.fontFamily || 'sans-serif', { weight: 700, width: 5, slant: 0 }) ||
-              fontMgr.matchFamilyStyle('sans-serif', { weight: 700, width: 5, slant: 0 });
+            let typeface: ReturnType<typeof Skia.Typeface.MakeFreeTypeFaceFromData> | null = null;
+            const customUri = scannedAssets?.fonts?.[lyr.fontFamily];
+            if (customUri) {
+              try {
+                const fontData = await Skia.Data.fromURI(customUri);
+                typeface = Skia.Typeface.MakeFreeTypeFaceFromData(fontData);
+              } catch {}
+            }
+            if (!typeface) {
+              typeface =
+                fontMgr.matchFamilyStyle(lyr.fontFamily || 'sans-serif', { weight: 700, width: 5, slant: 0 }) ||
+                fontMgr.matchFamilyStyle('sans-serif', { weight: 700, width: 5, slant: 0 });
+            }
             const scaledSize = Math.max(14, (lyr.fontSize / 290) * rendered.height);
             const skFont = typeface ? Skia.Font(typeface, scaledSize) : Skia.Font(undefined, scaledSize);
             const x = (lyr.xPercent / 100) * rendered.width;

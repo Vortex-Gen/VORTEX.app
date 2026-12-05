@@ -295,9 +295,16 @@ async function getGithubContext(requirePat = true): Promise<{ repo: string; pat:
   return { repo, pat, headers };
 }
 
-async function fetchRepoFilePaths(repo: string, headers: Record<string, string>): Promise<string[]> {
+async function fetchRepoFilePaths(
+  repo: string,
+  headers: Record<string, string>,
+  branch = 'main'
+): Promise<string[]> {
   try {
-    const resp = await fetch(`https://api.github.com/repos/${repo}/git/trees/main?recursive=1`, { headers });
+    const resp = await fetch(
+      `https://api.github.com/repos/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
+      { headers }
+    );
     if (!resp.ok) return [];
     const data = await resp.json();
     const tree = Array.isArray(data?.tree) ? data.tree : [];
@@ -336,7 +343,8 @@ export async function createEvolutionPlan(
 
   onProgress('Scanning repository tree...');
   const { repo, headers } = await getGithubContext(false);
-  const paths = await fetchRepoFilePaths(repo, headers);
+  const defaultBranch = await getRepoDefaultBranch(repo, headers);
+  const paths = await fetchRepoFilePaths(repo, headers, defaultBranch);
 
   onProgress('Chief Architect drafting change plan (read-only)...');
   const sys = [
@@ -415,7 +423,7 @@ export async function executeEvolutionPlanWithFallback(
   const snapshots: FileSnapshotRecord[] = [];
   for (const f of plan.files) {
     log(`Snapshotting ${f.path}...`);
-    const existing = await fetchRepoFileContent(repo, f.path, 'main', headers);
+    const existing = await fetchRepoFileContent(repo, f.path, defaultBranch, headers);
     const actualAction: 'modify' | 'create' = existing ? 'modify' : 'create';
 
     const coderPrompt = [
@@ -578,8 +586,9 @@ export async function rollbackEvolutionRevision(revId: string, onProgress: (msg:
   if (rev.status === 'MERGED') {
     onProgress('Restoring pre-patch snapshots back onto main...');
     const snapshots: FileSnapshotRecord[] = JSON.parse(rev.snapshotsJson || '[]');
+    const defaultBranch = await getRepoDefaultBranch(repo, headers);
     for (const snap of snapshots) {
-      const currentOnMain = await fetchRepoFileContent(repo, snap.path, 'main', headers);
+      const currentOnMain = await fetchRepoFileContent(repo, snap.path, defaultBranch, headers);
       if (snap.action === 'modify' && snap.originalContent !== null) {
         await fetch(`https://api.github.com/repos/${repo}/contents/${snap.path}`, {
           method: 'PUT',

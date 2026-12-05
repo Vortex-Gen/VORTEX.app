@@ -4,14 +4,65 @@ export interface VerificationResult {
   sanitizedCode: string;
 }
 
+function stripCommentsSafe(raw: string): string {
+  let out = '';
+  let i = 0;
+  let inS = false;
+  let inD = false;
+  let inT = false;
+
+  while (i < raw.length) {
+    const ch = raw[i];
+    const next = raw[i + 1] || '';
+    if ((inS || inD || inT) && ch === '\\') {
+      out += ch + next;
+      i += 2;
+      continue;
+    }
+    if (!inD && !inT && ch === "'") {
+      inS = !inS;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (!inS && !inT && ch === '"') {
+      inD = !inD;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (!inS && !inD && ch === '`') {
+      inT = !inT;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (!inS && !inD && !inT) {
+      if (ch === '/' && next === '*') {
+        i += 2;
+        while (i < raw.length && !(raw[i] === '*' && raw[i + 1] === '/')) {
+          i++;
+        }
+        i += 2;
+        continue;
+      }
+      if (ch === '/' && next === '/') {
+        i += 2;
+        while (i < raw.length && raw[i] !== '\n') {
+          i++;
+        }
+        continue;
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return out.trim();
+}
+
 export function verifyCodeSandbox(filePath: string, rawCode: string): VerificationResult {
   const errors: string[] = [];
-  const sanitized = rawCode
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .split('\n')
-    .map((line) => (line.trim().startsWith('//') ? '' : line))
-    .join('\n')
-    .trim();
+  const sanitized = stripCommentsSafe(rawCode);
 
   if (sanitized.length === 0) {
     errors.push('EMPTY_FILE_CONTENT');
@@ -49,7 +100,10 @@ export function verifyCodeSandbox(filePath: string, rawCode: string): Verificati
     const ch = sanitized[i];
     const prev = sanitized[i - 1] || '';
     const next = sanitized[i + 1] || '';
-    if (prev === '\\') continue;
+    if ((inSingle || inDouble || inTemplate) && ch === '\\') {
+      i++;
+      continue;
+    }
     const isWordApostrophe = /[a-zA-Z]/.test(prev) && /[a-zA-Z]/.test(next);
     if (ch === "'" && !isWordApostrophe && !inDouble && !inTemplate) inSingle = !inSingle;
     else if (ch === '"' && !inSingle && !inTemplate) inDouble = !inDouble;
@@ -65,6 +119,9 @@ export function verifyCodeSandbox(filePath: string, rawCode: string): Verificati
         break;
       }
     }
+  }
+  if (inSingle || inDouble || inTemplate) {
+    errors.push('UNTERMINATED_STRING_LITERAL');
   }
   if (stack.length > 0) {
     errors.push(`UNCLOSED_DELIMITER_${stack[stack.length - 1]}`);
@@ -84,6 +141,13 @@ export function verifyCodeSandbox(filePath: string, rawCode: string): Verificati
     } catch (e: any) {
       errors.push(`JS_SYNTAX_ERR:${e?.message || 'SYNTAX_ERROR'}`);
     }
+  }
+
+  if (
+    (filePath.endsWith('.ts') || filePath.endsWith('.tsx')) &&
+    !/\b(export|import|const|function|class|interface|type)\b/.test(sanitized)
+  ) {
+    errors.push('MISSING_TS_DECLARATION');
   }
 
   return {

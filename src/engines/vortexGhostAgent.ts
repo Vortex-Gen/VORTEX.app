@@ -1,4 +1,4 @@
-import { Dimensions, Linking, NativeModules } from 'react-native';
+import { Dimensions, Linking, NativeModules, PermissionsAndroid, Platform } from 'react-native';
 import { getRecentNotifications } from '../db/vortexSqliteRag';
 import {
   useVortexStore,
@@ -313,9 +313,7 @@ class VortexGhostAgent {
 
         if (decision.action === 'tap' && typeof decision.targetTag === 'number') {
           const targetNode = snap.nodes.find((n) => n.tag === decision.targetTag);
-          if (targetNode && targetNode.viewId && VortexBridge?.tapByTag) {
-            await VortexBridge.tapByTag(String(targetNode.viewId));
-          } else if (
+          if (
             targetNode &&
             typeof targetNode.centerX === 'number' &&
             typeof targetNode.centerY === 'number' &&
@@ -325,8 +323,11 @@ class VortexGhostAgent {
             const normX = targetNode.centerX / Math.max(1, screen.width);
             const normY = targetNode.centerY / Math.max(1, screen.height);
             await VortexBridge.tapAtCoordinates(normX, normY);
-          } else if (VortexBridge?.tapByTag) {
-            await VortexBridge.tapByTag(String(decision.targetTag));
+          } else if (targetNode && VortexBridge?.tapByTag) {
+            const anchor = targetNode.viewId || targetNode.text || targetNode.desc || '';
+            if (anchor) {
+              await VortexBridge.tapByTag(anchor);
+            }
           }
         } else if (decision.action === 'inject_text' && decision.text && VortexBridge?.injectText) {
           await VortexBridge.injectText(decision.text);
@@ -456,12 +457,45 @@ class VortexGhostAgent {
 
     const callMatch = command.match(/^call\s+([+0-9]{7,15})$/i);
     if (callMatch && VortexBridge?.makeDirectCall) {
+      if (Platform.OS === 'android') {
+        const res = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CALL_PHONE);
+        if (res !== PermissionsAndroid.RESULTS.GRANTED) {
+          return {
+            handled: true,
+            replyText: 'CALL_PHONE permission denied.',
+            spokenText: 'Call permission denied.',
+            actionType: 'os_fast',
+          };
+        }
+      }
       await VortexBridge.makeDirectCall(callMatch[1]);
       return { handled: true, replyText: `Dialing ${callMatch[1]}...`, spokenText: `Calling ${callMatch[1]}`, actionType: 'os_fast' };
     }
 
     const smsMatch = command.match(/^sms\s+([+0-9]{7,15})\s*(?::|-|saying)\s*(.+)$/i);
     if (smsMatch && VortexBridge?.sendDirectSms) {
+      if (Platform.OS === 'android') {
+
+        const res = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.SEND_SMS);
+
+        if (res !== PermissionsAndroid.RESULTS.GRANTED) {
+
+          return {
+
+            handled: true,
+
+            replyText: 'SEND_SMS permission denied.',
+
+            spokenText: 'SMS permission denied.',
+
+            actionType: 'os_fast',
+
+          };
+
+        }
+
+      }
+
       await VortexBridge.sendDirectSms(smsMatch[1], smsMatch[2].trim());
       return { handled: true, replyText: `SMS sent to ${smsMatch[1]}.`, spokenText: 'SMS sent.', actionType: 'os_fast' };
     }

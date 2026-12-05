@@ -113,17 +113,71 @@ function recordModelFailure(key: string, modelId: string, status: number) {
   }
 }
 
+function stripCommentsStateMachine(code: string): string {
+  let out = '';
+  let i = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inTemplate = false;
+
+  while (i < code.length) {
+    const ch = code[i];
+    const next = code[i + 1] || '';
+
+    if ((inSingle || inDouble || inTemplate) && ch === '\\') {
+      out += ch + next;
+      i += 2;
+      continue;
+    }
+    if (!inDouble && !inTemplate && ch === "'") {
+      inSingle = !inSingle;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (!inSingle && !inTemplate && ch === '"') {
+      inDouble = !inDouble;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (!inSingle && !inDouble && ch === '`') {
+      inTemplate = !inTemplate;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (!inSingle && !inDouble && !inTemplate) {
+      if (ch === '/' && next === '*') {
+        i += 2;
+        while (i < code.length && !(code[i] === '*' && code[i + 1] === '/')) {
+          i++;
+        }
+        i += 2;
+        continue;
+      }
+      if (ch === '/' && next === '/') {
+        i += 2;
+        while (i < code.length && code[i] !== '\n') {
+          i++;
+        }
+        continue;
+      }
+    }
+    out += ch;
+    i++;
+  }
+
+  return out
+    .split('\n')
+    .map((line: string) => line.replace(/\s+$/, ''))
+    .filter((line: string, idx: number, arr: string[]) => !(line === '' && arr[idx - 1] === ''))
+    .join('\n');
+}
+
 export function stripCommentsFromFencedCode(markdown: string): string {
   return markdown.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_full, lang, code) => {
-    const noBlockComments = code.replace(/\/\*[\s\S]*?\*\//g, '');
-    const cleanedLines = noBlockComments
-      .split('\n')
-      .map((line: string) => {
-        if (line.trim().startsWith('//')) return '';
-        return line.replace(/([^:"'])\/\/.*$/, '$1').replace(/\s+$/, '');
-      })
-      .filter((line: string, idx: number, arr: string[]) => !(line === '' && arr[idx - 1] === ''));
-    return `\`\`\`${lang}\n${cleanedLines.join('\n')}\n\`\`\``;
+    return `\`\`\`${lang}\n${stripCommentsStateMachine(code)}\n\`\`\``;
   });
 }
 
