@@ -1,8 +1,9 @@
 import { getVortexDb } from '../db/vortexSqliteRag';
 
 export async function syncWithPcCompanion(
-  pcHost = 'http://vortex.local:8765'
+  pcHost = ''
 ): Promise<{ ok: boolean; syncedItems: number }> {
+  if (!pcHost.trim()) return { ok: false, syncedItems: 0 };
   const db = await getVortexDb();
   const recentMessages = await db.getAllAsync('SELECT * FROM messages ORDER BY createdAt DESC LIMIT 40');
   const projects = await db.getAllAsync('SELECT * FROM projects ORDER BY updatedAt DESC LIMIT 10');

@@ -268,6 +268,17 @@ export async function toggleLivePlugin(id: string, enabled: boolean): Promise<vo
   await db.runAsync(`UPDATE vortex_live_plugins SET enabled = ? WHERE id = ?;`, [enabled ? 1 : 0, id]);
 }
 
+async function getRepoDefaultBranch(repo: string, headers: Record<string, string>): Promise<string> {
+  try {
+    const resp = await fetch(`https://api.github.com/repos/${repo}`, { headers });
+    if (resp.ok) {
+      const json = await resp.json();
+      if (json?.default_branch) return String(json.default_branch);
+    }
+  } catch {}
+  return 'main';
+}
+
 async function getGithubContext(requirePat = true): Promise<{ repo: string; pat: string; headers: Record<string, string> }> {
   const repo = await getTargetGithubRepo();
   const pat = ((await SecureStore.getItemAsync(GITHUB_PAT_KEY)) || '').trim();
@@ -384,6 +395,7 @@ export async function executeEvolutionPlanWithFallback(
   await initCrashBlackboxTable();
   const db = await getVortexDb();
   const { repo, headers } = await getGithubContext(true);
+  const defaultBranch = await getRepoDefaultBranch(repo, headers);
 
   const revId = `rev_${Date.now()}`;
   const branchName = `evolve/${revId}`;
@@ -394,7 +406,7 @@ export async function executeEvolutionPlanWithFallback(
   };
 
   log('Fetching main branch HEAD SHA for snapshot...');
-  const refResp = await fetch(`https://api.github.com/repos/${repo}/git/ref/heads/main`, { headers });
+  const refResp = await fetch(`https://api.github.com/repos/${repo}/git/ref/heads/${defaultBranch}`, { headers });
   if (!refResp.ok) throw new Error(`Unable to read main branch (${refResp.status})`);
   const refJson = await refResp.json();
   const baseSha = String(refJson?.object?.sha || '');
@@ -490,7 +502,7 @@ export async function executeEvolutionPlanWithFallback(
     body: JSON.stringify({
       title: `VORTEX Self-Evolve: ${plan.goal.slice(0, 72)}`,
       head: branchName,
-      base: 'main',
+      base: defaultBranch,
       body: `Automated Self-Evolve Revision \`${revId}\`\n\n**Summary:** ${plan.summary}\n**Risk:** ${plan.riskLevel}\n\nSnapshots stored locally in SQLite for 1-Tap Fallback.`,
     }),
   });
@@ -537,13 +549,14 @@ export async function mergeEvolutionRevision(revId: string, onProgress: (msg: st
   const rev = revisions.find((r) => r.id === revId);
   if (!rev) throw new Error('Revision not found');
   const { repo, headers } = await getGithubContext(true);
+  const defaultBranch = await getRepoDefaultBranch(repo, headers);
 
   onProgress(`Merging ${rev.branchName} into main...`);
   const resp = await fetch(`https://api.github.com/repos/${repo}/merges`, {
     method: 'POST',
     headers,
     body: JSON.stringify({
-      base: 'main',
+      base: defaultBranch,
       head: rev.branchName,
       commit_message: `merge(${rev.id}): ${rev.goal.slice(0, 60)}`,
     }),
@@ -560,6 +573,7 @@ export async function rollbackEvolutionRevision(revId: string, onProgress: (msg:
   const rev = revisions.find((r) => r.id === revId);
   if (!rev) throw new Error('Revision not found');
   const { repo, headers } = await getGithubContext(true);
+  const defaultBranch = await getRepoDefaultBranch(repo, headers);
 
   if (rev.status === 'MERGED') {
     onProgress('Restoring pre-patch snapshots back onto main...');
@@ -573,7 +587,7 @@ export async function rollbackEvolutionRevision(revId: string, onProgress: (msg:
           body: JSON.stringify({
             message: `fallback(${rev.id}): restore ${snap.path}`,
             content: utf8ToBase64(snap.originalContent),
-            branch: 'main',
+            branch: defaultBranch,
             ...(currentOnMain?.sha ? { sha: currentOnMain.sha } : {}),
           }),
         });
@@ -584,7 +598,7 @@ export async function rollbackEvolutionRevision(revId: string, onProgress: (msg:
           body: JSON.stringify({
             message: `fallback(${rev.id}): remove created ${snap.path}`,
             sha: currentOnMain.sha,
-            branch: 'main',
+            branch: defaultBranch,
           }),
         });
       }
@@ -739,7 +753,8 @@ Provide the corrected code patch in valid TS code without comments.`;
   if (pat) {
     try {
       const { repo, headers } = await getGithubContext(true);
-      const refResp = await fetch(`https://api.github.com/repos/${repo}/git/ref/heads/main`, { headers });
+  const defaultBranch = await getRepoDefaultBranch(repo, headers);
+      const refResp = await fetch(`https://api.github.com/repos/${repo}/git/ref/heads/${defaultBranch}`, { headers });
       if (refResp.ok) {
         const refJson = await refResp.json();
         const sha = String(refJson?.object?.sha || '');
@@ -767,7 +782,7 @@ Provide the corrected code patch in valid TS code without comments.`;
                 body: JSON.stringify({
                   title: `VORTEX Crash Fix #${crashId}: ${target.sourceModule || 'Runtime'}`,
                   head: branch,
-                  base: 'main',
+                  base: defaultBranch,
                   body: `Automated verified patch for blackbox crash #${crashId}:\n\`${target.errorMessage}\``,
                 }),
               });

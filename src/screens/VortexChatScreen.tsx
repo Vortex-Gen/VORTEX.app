@@ -362,7 +362,7 @@ export const VortexChatScreen: React.FC<Props> = ({
 
       const result = await generateVortexStream({
         messages: historyPayload,
-        preferOffline: offlineMode,
+        preferOffline: imageAttach ? false : offlineMode,
         inlineImages: imageAttach,
         systemInstruction: `You are VORTEX, an autonomous Android AI assistant. Answer directly with clean formatting and zero code comments.${ragContext}`,
         onToken: (acc, modelTag) => {
@@ -429,6 +429,15 @@ export const VortexChatScreen: React.FC<Props> = ({
           </View>
         }
       />
+
+      {pendingImage ? (
+        <View style={[styles.noticeBanner, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}>
+          <Text style={styles.noticeText}>Vision Attached: {pendingImage.name}</Text>
+          <Pressable onPress={() => setPendingImage(null)}>
+            <Text style={{ color: '#F87171', fontSize: 11, fontWeight: '800' }}>Remove</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {attachedNotice ? (
         <View style={styles.noticeBanner}>

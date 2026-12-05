@@ -43,15 +43,46 @@ function tokenizeForMiniLm(text: string, vocab: Map<string, number>, maxLen = 12
   const unkId = BigInt(vocab.get('[unk]') ?? 100);
   const ids: bigint[] = [clsId];
   const words = text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+
   for (const w of words) {
     if (ids.length >= maxLen - 1) break;
     const direct = vocab.get(w);
     if (direct !== undefined) {
       ids.push(BigInt(direct));
-    } else {
+      continue;
+    }
+    let start = 0;
+    let isBad = false;
+    const subIds: bigint[] = [];
+    while (start < w.length) {
+      let end = w.length;
+      let curId: number | undefined;
+      while (start < end) {
+        const sub = (start > 0 ? '##' : '') + w.slice(start, end);
+        const found = vocab.get(sub);
+        if (found !== undefined) {
+          curId = found;
+          break;
+        }
+        end -= 1;
+      }
+      if (curId === undefined) {
+        isBad = true;
+        break;
+      }
+      subIds.push(BigInt(curId));
+      start = end;
+    }
+    if (isBad || subIds.length === 0) {
       ids.push(unkId);
+    } else {
+      for (const sid of subIds) {
+        if (ids.length >= maxLen - 1) break;
+        ids.push(sid);
+      }
     }
   }
+
   ids.push(sepId);
   const out = new BigInt64Array(maxLen);
   for (let i = 0; i < ids.length && i < maxLen; i++) {

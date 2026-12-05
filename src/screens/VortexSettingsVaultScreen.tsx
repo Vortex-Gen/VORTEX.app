@@ -1,3 +1,4 @@
+import * as FileSystem from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import * as SecureStore from 'expo-secure-store';
 import { CheckCircle2, Cpu, Download, Key, RefreshCw, Shield, Sparkles, Upload, Volume2, X } from 'lucide-react-native';
@@ -21,6 +22,7 @@ import { getGeminiApiKeys, saveGeminiApiKeys } from '../engines/vortexLlmRouter'
 import { formatDaysMaskLabel, formatTime12Hour, vortexMacroScheduler } from '../engines/vortexMacroScheduler';
 import { vortexGhostAgent } from '../engines/vortexGhostAgent';
 import { syncWithPcCompanion } from '../engines/vortexPcSync';
+import { importFontFileToVortexStorage } from '../theme/typography';
 import { useVortexStore } from '../store/useVortexStore';
 import {
   ELEVENLABS_VOICES,
@@ -151,6 +153,48 @@ export const VortexSettingsVaultScreen: React.FC = () => {
             ) : null}
           </View>
         ) : null}
+        <View style={styles.row}>
+          <Pressable
+            onPress={async () => {
+              const base = 'file:///storage/emulated/0/Vortex/';
+              const dirs = [
+                `${base}model/wakeword/`,
+                `${base}model/stt/`,
+                `${base}model/tts/`,
+                `${base}model/embeddings/`,
+                `${base}model/vision/`,
+                `${base}assets/fonts/`,
+                `${base}projects/`,
+              ];
+              for (const d of dirs) {
+                await FileSystem.makeDirectoryAsync(d, { intermediates: true }).catch(() => {});
+              }
+              await loadAll();
+              setStatusMsg('Initialized /storage/emulated/0/Vortex/ folders');
+            }}
+            style={styles.secondaryBtn}
+          >
+            <Text style={styles.secondaryBtnText}>Init /Vortex/ Dirs</Text>
+          </Pressable>
+          <Pressable
+            onPress={async () => {
+              const picked = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
+              if (picked.canceled || !picked.assets?.[0]) return;
+              const asset = picked.assets[0];
+              const famName = asset.name.replace(/\.(ttf|otf)$/i, '').replace(/[^a-zA-Z0-9_-]/g, '') || `CustomFont_${Date.now()}`;
+              const ok = await importFontFileToVortexStorage(asset.uri, famName);
+              if (ok) {
+                await loadAll();
+                setStatusMsg(`Imported font: ${famName}`);
+              } else {
+                setStatusMsg('Font import failed (use .ttf or .otf)');
+              }
+            }}
+            style={styles.secondaryBtn}
+          >
+            <Text style={styles.secondaryBtnText}>Import .TTF/.OTF</Text>
+          </Pressable>
+        </View>
       </View>
 
       <View style={styles.card}>

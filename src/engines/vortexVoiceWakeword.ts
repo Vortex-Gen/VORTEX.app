@@ -32,6 +32,7 @@ let activeSound: Audio.Sound | null = null;
 let isCancelled = false;
 let wakewordSub: EmitterSubscription | null = null;
 let speechFinalSub: EmitterSubscription | null = null;
+let voiceErrorSub: EmitterSubscription | null = null;
 
 export async function getElevenLabsSlots(): Promise<ElevenLabsKeySlot[]> {
   const defaults: ElevenLabsKeySlot[] = [0, 1, 2, 3, 4].map((slot) => ({
@@ -212,6 +213,7 @@ export async function startNativeWakewordDaemon(
 ): Promise<boolean> {
   wakewordSub?.remove();
   speechFinalSub?.remove();
+  voiceErrorSub?.remove();
 
   wakewordSub = DeviceEventEmitter.addListener('onWakewordDetected', () => {
     stopCurrentSpeech().catch(() => {});
@@ -222,6 +224,17 @@ export async function startNativeWakewordDaemon(
     if (evt?.text && evt.text.trim().length > 0) {
       onFinalTranscript(evt.text.trim());
     }
+  });
+
+  voiceErrorSub = DeviceEventEmitter.addListener('onVoiceError', async () => {
+    try {
+      const Voice = require('@react-native-voice/voice').default;
+      Voice.onSpeechResults = (e: { value?: string[] }) => {
+        const text = e?.value?.[0]?.trim();
+        if (text) onFinalTranscript(text);
+      };
+      await Voice.start('en-US');
+    } catch {}
   });
 
   const assets = await scanVortexAssets();

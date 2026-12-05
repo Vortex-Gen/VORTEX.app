@@ -130,12 +130,18 @@ export const VortexLearningStudioScreen: React.FC = () => {
     }
   };
 
-  const handlePhotoDoubt = async () => {
-    const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      base64: true,
-      quality: 0.8,
-    });
+  const handlePhotoDoubt = async (fromCamera = false) => {
+    if (fromCamera) {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) return;
+    }
+    const res = fromCamera
+      ? await ImagePicker.launchCameraAsync({ base64: true, quality: 0.8 })
+      : await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ImagePicker.MediaTypeOptions.Images,
+          base64: true,
+          quality: 0.8,
+        });
     if (res.canceled || !res.assets?.[0]?.base64) return;
     setBusyLabel('Reading & solving question photo via Gemini Vision...');
     setRevisionSheetMd('');
@@ -151,7 +157,19 @@ export const VortexLearningStudioScreen: React.FC = () => {
         onToken: (acc) => setSolutionMarkdown(acc),
       });
       setSolutionMarkdown(out.text);
-      setStatusBanner('Photo doubt solved via Gemini Vision');
+      await upsertConceptCard({
+        id: `concept_${Date.now()}`,
+        subject: selectedStream,
+        topic: 'Photo Doubt Lens',
+        prompt: `Visual problem (${selectedStream})`,
+        answer: out.text.slice(0, 360),
+        easeFactor: 2.5,
+        intervalDays: 1,
+        repetitions: 0,
+        nextReviewAt: Date.now(),
+      });
+      await refreshStudyVault();
+      setStatusBanner('Photo doubt solved & saved to Recall Vault');
     } catch (e: any) {
       setStatusBanner(`Photo solver error: ${e?.message}`);
     } finally {
@@ -393,9 +411,12 @@ export const VortexLearningStudioScreen: React.FC = () => {
           <View style={styles.rowBetween}>
             <Text style={styles.panelHeading}>DOUBT LENS & STEP SOLVER</Text>
             <View style={{ flexDirection: 'row', gap: 12 }}>
-              <Pressable onPress={handlePhotoDoubt} style={styles.miniActionBtn}>
+              <Pressable onPress={() => handlePhotoDoubt(true)} style={styles.miniActionBtn}>
                 <Camera size={13} color="#34D399" />
-                <Text style={[styles.miniActionText, { color: '#34D399' }]}>Photo</Text>
+                <Text style={[styles.miniActionText, { color: '#34D399' }]}>Cam</Text>
+              </Pressable>
+              <Pressable onPress={() => handlePhotoDoubt(false)} style={styles.miniActionBtn}>
+                <Text style={[styles.miniActionText, { color: '#A78BFA' }]}>Gallery</Text>
               </Pressable>
               <Pressable onPress={handleReadScreenContext} style={styles.miniActionBtn}>
                 <Eye size={13} color="#38BDF8" />
