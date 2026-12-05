@@ -45,6 +45,7 @@ export const VortexSettingsVaultScreen: React.FC = () => {
   const [githubPat, setGithubPat] = useState('');
   const [backupPass, setBackupPass] = useState('vortex-sdaifny-2026');
   const [pcHostUrl, setPcHostUrl] = useState('http://vortex.local:8765');
+  const [pcSyncToken, setPcSyncToken] = useState('');
   const [evolveOpen, setEvolveOpen] = useState(false);
   const [assets, setAssets] = useState<VortexAssetManifest | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
@@ -69,6 +70,10 @@ export const VortexSettingsVaultScreen: React.FC = () => {
     setElCfg(await getElevenLabsConfig());
     setGithubPat((await SecureStore.getItemAsync('vortex_github_pat_v5')) || '');
     setPcHostUrl((await SecureStore.getItemAsync('vortex_pc_host_v5')) || 'http://vortex.local:8765');
+    try {
+      const tok = await NativeModules.VortexBridge?.getSecureVaultItem?.('vortex_pc_sync_token');
+      if (tok) setPcSyncToken(tok);
+    } catch {}
     const sc = await scanVortexAssets();
     setAssets(sc);
     if (sc.loadedFontFamilies) {
@@ -87,6 +92,9 @@ export const VortexSettingsVaultScreen: React.FC = () => {
     await saveElevenLabsConfig(elCfg);
     await SecureStore.setItemAsync('vortex_github_pat_v5', githubPat.trim());
     await SecureStore.setItemAsync('vortex_pc_host_v5', pcHostUrl.trim());
+    if (pcSyncToken.trim()) {
+      await NativeModules.VortexBridge?.saveSecureVaultItem?.('vortex_pc_sync_token', pcSyncToken.trim());
+    }
     setStatusMsg(`Saved ${splitKeys.length} Gemini keys & 5 ElevenLabs slots`);
   };
 
@@ -440,6 +448,14 @@ export const VortexSettingsVaultScreen: React.FC = () => {
           onChangeText={setPcHostUrl}
           placeholder="http://192.168.1.100:8765"
           placeholderTextColor="#64748B"
+          style={styles.input}
+        />
+        <TextInput
+          value={pcSyncToken}
+          onChangeText={setPcSyncToken}
+          placeholder="PC Companion Auth Bearer Token (optional)"
+          placeholderTextColor="#64748B"
+          secureTextEntry
           style={styles.input}
         />
         <View style={styles.row}>

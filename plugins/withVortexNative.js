@@ -219,15 +219,15 @@ const withVortexManifest = (config) => {
           'android:permission': 'android.permission.BIND_VOICE_INTERACTION',
           'android:exported': 'true',
         },
+        'intent-filter': [{ action: [{ $: { 'android:name': 'android.service.voice.VoiceInteractionService' } }] }],
+        'meta-data': [{ $: { 'android:name': 'android.voice_interaction', 'android:resource': '@xml/vortex_voice_interaction_config' } }],
+      },
       {
         $: {
           'android:name': '.VortexAssistSessionService',
           'android:permission': 'android.permission.BIND_VOICE_INTERACTION',
           'android:exported': 'true',
         },
-      },
-        'intent-filter': [{ action: [{ $: { 'android:name': 'android.service.voice.VoiceInteractionService' } }] }],
-        'meta-data': [{ $: { 'android:name': 'android.voice_interaction', 'android:resource': '@xml/vortex_voice_interaction_config' } }],
       },
     ];
 

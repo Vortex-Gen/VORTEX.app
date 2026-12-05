@@ -1,4 +1,3 @@
-import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import { Mic, Plus, Radio, Send, Volume2, VolumeX } from 'lucide-react-native';
 import { VortexPlusActionSheet } from '../components/VortexPlusActionSheet';
@@ -126,8 +125,24 @@ export const VortexChatScreen: React.FC<Props> = ({
     } else if (item.type === 'document') {
       const info = await FileSystem.getInfoAsync(item.uri).catch(() => null);
       const sizeBytes = info && info.exists && !info.isDirectory ? info.size || 0 : 0;
-      if (lowerName.endsWith('.pdf') || sizeBytes > 1_500_000) {
-        setAttachedNotice(`Skipped raw indexing for binary/large file: ${item.name}`);
+      if (lowerName.endsWith('.pdf')) {
+        if (sizeBytes > 4_000_000) {
+          setAttachedNotice(`PDF too large (>4MB) for inline Vision: ${item.name}`);
+          setTimeout(() => setAttachedNotice(null), 3500);
+          return;
+        }
+        const pdfBase64 = await FileSystem.readAsStringAsync(item.uri, {
+          encoding: FileSystem.EncodingType.Base64,
+        }).catch(() => '');
+        if (pdfBase64) {
+          setPendingImage({ name: item.name, base64: pdfBase64, mimeType: 'application/pdf' });
+          setAttachedNotice(`PDF Ready for Gemini: ${item.name}`);
+        }
+        setTimeout(() => setAttachedNotice(null), 3500);
+        return;
+      }
+      if (sizeBytes > 1_500_000) {
+        setAttachedNotice(`Skipped raw indexing for large file (>1.5MB): ${item.name}`);
         setTimeout(() => setAttachedNotice(null), 3500);
         return;
       }
@@ -171,47 +186,6 @@ export const VortexChatScreen: React.FC<Props> = ({
       liveSessionRef.current?.disconnect();
     };
   }, []);
-
-  const handleAttachDocument = async () => {
-    try {
-      const picked = await DocumentPicker.getDocumentAsync({
-        type: ['text/*', 'application/json', 'application/pdf', 'image/*'],
-        copyToCacheDirectory: true,
-      });
-      if (picked.canceled || !picked.assets?.[0]) return;
-      const asset = picked.assets[0];
-      const lowerName = asset.name.toLowerCase();
-      const isImage =
-        Boolean(asset.mimeType && asset.mimeType.startsWith('image/')) ||
-        lowerName.endsWith('.png') ||
-        lowerName.endsWith('.jpg') ||
-        lowerName.endsWith('.jpeg') ||
-        lowerName.endsWith('.webp');
-      if (isImage) {
-        const base64 = await FileSystem.readAsStringAsync(asset.uri, {
-          encoding: FileSystem.EncodingType.Base64,
-        }).catch(() => '');
-        if (base64) {
-          const mimeType =
-            asset.mimeType && asset.mimeType.startsWith('image/')
-              ? asset.mimeType
-              : lowerName.endsWith('.png')
-              ? 'image/png'
-              : 'image/jpeg';
-          setPendingImage({ name: asset.name, base64, mimeType });
-          setAttachedNotice(`Vision Ready: ${asset.name}`);
-          setTimeout(() => setAttachedNotice(null), 3500);
-        }
-        return;
-      }
-      const raw = await FileSystem.readAsStringAsync(asset.uri).catch(() => '');
-      if (raw.length > 0) {
-        const count = await indexDocumentText(asset.name, raw);
-        setAttachedNotice(`Indexed ${asset.name} (${count} chunks)`);
-        setTimeout(() => setAttachedNotice(null), 3000);
-      }
-    } catch {}
-  };
 
   const toggleGeminiLive = async () => {
     if (liveState !== 'OFF') {
